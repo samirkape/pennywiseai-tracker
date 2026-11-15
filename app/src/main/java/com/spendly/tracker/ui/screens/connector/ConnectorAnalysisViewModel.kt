@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import javax.inject.Inject
 
 /** State rendered by the analysis screen. */
@@ -30,6 +31,10 @@ data class ConnectorAnalysisUiState(
     val analysis: String = "",
     val errorMessage: String? = null,
     val preview: SpendAnalysis? = null,
+    /** Exact dates the current window covers, resolved the same way the analysis is. */
+    val periodRange: Pair<LocalDate, LocalDate>? = null,
+    /** Exact dates the current window is compared against. */
+    val previousPeriodRange: Pair<LocalDate, LocalDate>? = null,
     val provider: AiProvider = AiProvider.GEMINI,
     val model: String = "",
     /** Adds the optional per-transaction list to the shared file. */
@@ -137,6 +142,20 @@ class ConnectorAnalysisViewModel @Inject constructor(
             loadedUseCalendarMonths == useCalendar &&
             _uiState.value.preview != null
         ) return
+
+        // Resolve the dates first so the period label is right from the first frame and
+        // never disagrees with the range the analysis is built from.
+        val currentRange = connectorRepository.resolveWindowRange(targetWindow, useCalendar)
+        val previousRange = connectorRepository.resolvePreviousWindowRange(
+            window = targetWindow,
+            currentRange = currentRange,
+            useCalendarMonths = useCalendar
+        )
+        _uiState.value = _uiState.value.copy(
+            periodRange = currentRange,
+            previousPeriodRange = previousRange
+        )
+
         val preview = connectorRepository.buildAnalysis(targetWindow, useCalendar)
         loadedWindow = targetWindow
         loadedUseCalendarMonths = useCalendar

@@ -39,8 +39,8 @@ import com.spendly.tracker.ui.components.currencyAnnotated
 import com.spendly.tracker.utils.CurrencyFormatter
 import java.math.BigDecimal
 
-/** Two ways of reading the same category totals. */
-enum class CategoryView { BARS, TABLE }
+/** Three ways of reading the same category totals. */
+enum class CategoryView { BARS, DONUT, TABLE }
 
 /** One category row, already aggregated by the caller. [share] is 0f..1f of total spend. */
 @Immutable
@@ -80,22 +80,32 @@ fun CategoryBreakdown(
     val visible = if (expanded) sorted else sorted.take(collapsedCount)
 
     Column(modifier = modifier.fillMaxWidth()) {
-        if (view == CategoryView.BARS) {
-            ProportionStrip(slices = sorted)
-            Spacer(Modifier.height(14.dp))
-        } else {
-            TableHeader()
-            Spacer(Modifier.height(2.dp))
-        }
-
-        visible.forEach { slice ->
-            when (view) {
-                CategoryView.BARS -> CategoryBarRow(slice = slice, currency = currency, onClick = { onSelect(slice) })
-                CategoryView.TABLE -> CategoryTableRow(slice = slice, currency = currency, onClick = { onSelect(slice) })
+        when (view) {
+            CategoryView.BARS -> {
+                ProportionStrip(slices = sorted)
+                Spacer(Modifier.height(14.dp))
+                visible.forEach { slice ->
+                    CategoryBarRow(slice = slice, currency = currency, onClick = { onSelect(slice) })
+                }
+            }
+            // The donut carries every category at once, so it needs no collapsing.
+            CategoryView.DONUT -> {
+                CategoryDonut(
+                    slices = sorted,
+                    currency = currency,
+                    onSelect = onSelect,
+                )
+            }
+            CategoryView.TABLE -> {
+                TableHeader()
+                Spacer(Modifier.height(2.dp))
+                visible.forEach { slice ->
+                    CategoryTableRow(slice = slice, currency = currency, onClick = { onSelect(slice) })
+                }
             }
         }
 
-        if (sorted.size > collapsedCount) {
+        if (view != CategoryView.DONUT && sorted.size > collapsedCount) {
             val hidden = sorted.size - visible.size
             Row(
                 modifier = Modifier
@@ -333,4 +343,5 @@ private fun CategoryTableRow(
     }
 }
 
-private fun percentOf(share: Float): Int = kotlin.math.round(share * 100f).toInt()
+/** Percentage of the total, rounded to a whole percent. */
+fun percentOf(share: Float): Int = kotlin.math.round(share * 100f).toInt()

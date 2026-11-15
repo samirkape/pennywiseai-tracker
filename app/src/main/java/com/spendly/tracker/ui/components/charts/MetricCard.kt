@@ -75,10 +75,10 @@ fun MetricCard(
     val shape = RoundedCornerShape(if (emphasis == MetricEmphasis.HERO) 22.dp else 16.dp)
     val background = if (emphasis == MetricEmphasis.HERO) {
         Brush.verticalGradient(
-            listOf(accent.copy(alpha = 0.18f), palette.cardElevated)
+            listOf(accent.copy(alpha = 0.18f), palette.card)
         )
     } else {
-        Brush.verticalGradient(listOf(palette.cardElevated, palette.cardElevated))
+        Brush.verticalGradient(listOf(palette.card, palette.card))
     }
     val valueSize = when (emphasis) {
         MetricEmphasis.HERO -> headlineMoneySize(value.length) + 2f
@@ -98,8 +98,7 @@ fun MetricCard(
                 horizontal = if (emphasis == MetricEmphasis.COMPACT) 12.dp else 16.dp,
                 vertical = if (emphasis == MetricEmphasis.HERO) 18.dp else 14.dp,
             ),
-    ) {
-        Text(
+    ) {        Text(
             text = label.uppercase(),
             fontSize = labelSize.sp,
             fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,

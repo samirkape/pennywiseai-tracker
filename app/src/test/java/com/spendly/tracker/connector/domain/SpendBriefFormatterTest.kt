@@ -135,6 +135,23 @@ class SpendBriefFormatterTest {
     }
 
     @Test
+    fun payloadNamesBothThePeriodAndThePeriodItIsComparedAgainst() {
+        val withComparison = analysis.copy(
+            previousStartDate = LocalDate.of(2026, 5, 15),
+            previousEndDate = LocalDate.of(2026, 8, 14)
+        )
+        val brief = SpendBriefFormatter.format(withComparison, generatedAt = generatedAt)
+        assertTrue(brief.contains("period: Last 3 months (2026-08-15 to 2026-11-14)"))
+        assertTrue(brief.contains("previous_period: 2026-05-15 to 2026-08-14"))
+    }
+
+    @Test
+    fun payloadOmitsTheComparisonPeriodWhenThereIsNone() {
+        val brief = SpendBriefFormatter.format(analysis, generatedAt = generatedAt)
+        assertFalse(brief.contains("previous_period:"))
+    }
+
+    @Test
     fun refundsAndDataQualityAreReported() {
         val brief = SpendBriefFormatter.format(analysis, generatedAt = generatedAt)
         assertTrue(brief.contains("REFUNDS_AND_REIMBURSEMENTS"))

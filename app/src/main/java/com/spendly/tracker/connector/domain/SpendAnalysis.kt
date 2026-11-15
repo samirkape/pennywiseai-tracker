@@ -25,6 +25,10 @@ data class SpendAnalysis(
     val window: AnalysisWindow,
     val startDate: LocalDate,
     val endDate: LocalDate,
+    /** First day of the period this one is compared against, when one exists. */
+    val previousStartDate: LocalDate? = null,
+    /** Last day of the period this one is compared against, when one exists. */
+    val previousEndDate: LocalDate? = null,
     val currency: String,
     /** Spending before refunds. */
     val grossExpense: BigDecimal,
@@ -82,6 +86,9 @@ data class SpendAnalysis(
     fun renderPromptPayload(): String = buildString {
         appendLine("SPENDING BRIEF")
         appendLine("period: ${window.label()} (${startDate} to $endDate)")
+        if (previousStartDate != null && previousEndDate != null) {
+            appendLine("previous_period: $previousStartDate to $previousEndDate")
+        }
         appendLine("currency: $currency")
         appendLine("gross_expense: ${plain(grossExpense)}")
         appendLine("refunds_received: ${plain(refundsReceived)}")

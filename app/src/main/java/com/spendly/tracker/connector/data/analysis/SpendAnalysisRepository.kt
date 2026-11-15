@@ -78,6 +78,8 @@ class SpendAnalysisRepository @Inject constructor(
             window = window,
             startDate = currentRange.first,
             endDate = currentRange.second,
+            previousStartDate = previousRange.first,
+            previousEndDate = previousRange.second,
             currency = currency,
             categorySplits = current.splitsByTransaction,
             loanDirections = loanDirections
@@ -97,6 +99,31 @@ class SpendAnalysisRepository @Inject constructor(
         val analysis: SpendAnalysis,
         val transactions: List<TransactionBrief>
     )
+
+    /**
+     * The exact range a window resolves to.
+     *
+     * Month windows follow the user's pay cycle, exactly like the Analytics
+     * "Last N Months" chips; day and year windows stay rolling.
+     *
+     * Exposed so the screen can label the period straight away instead of guessing a
+     * range that may not match the one the analysis used.
+     */
+    suspend fun resolveWindowRange(
+        window: AnalysisWindow,
+        today: LocalDate = LocalDate.now(),
+        useCalendarMonths: Boolean = false
+    ): Pair<LocalDate, LocalDate> =
+        resolveRange(window, today, useCalendarMonths = useCalendarMonths)
+
+    /** The range the current window is compared against. */
+    suspend fun resolvePreviousWindowRange(
+        window: AnalysisWindow,
+        today: LocalDate = LocalDate.now(),
+        currentRange: Pair<LocalDate, LocalDate>,
+        useCalendarMonths: Boolean = false
+    ): Pair<LocalDate, LocalDate> =
+        resolvePreviousRange(window, today, currentRange, useCalendarMonths)
 
     /**
      * Month windows follow the user's pay cycle, exactly like the Analytics

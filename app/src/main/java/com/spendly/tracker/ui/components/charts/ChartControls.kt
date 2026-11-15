@@ -40,7 +40,7 @@ fun ChartSegmentedControl(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(11.dp))
-            .background(palette.card)
+            .background(palette.cardElevated)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {

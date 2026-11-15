@@ -124,17 +124,14 @@ fun ConnectorAnalysisScreen(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val hazeState = remember { HazeState() }
 
-    // Resolved date range shown under the period picker. The preview carries the
-    // exact range used for aggregation (pay-cycle aware for month windows); fall
-    // back to the rolling window dates until the preview arrives.
-    val rangeLabel = remember(window, uiState.preview) {
-        val preview = uiState.preview
-        val (start, end) = if (preview != null && preview.window == window) {
-            preview.startDate to preview.endDate
-        } else {
-            window.startDate() to window.endDate()
-        }
-        DateRangeUtils.formatDateRange(start, end)
+    // Resolved date range shown under the period picker. The ViewModel resolves the
+    // exact range (pay-cycle aware for month windows) the same way the analysis is
+    // built, so the label can never disagree with the numbers below it.
+    val rangeLabel = remember(uiState.periodRange) {
+        uiState.periodRange?.let { (start, end) -> DateRangeUtils.formatDateRange(start, end) }
+    }
+    val previousRangeLabel = remember(uiState.previousPeriodRange) {
+        uiState.previousPeriodRange?.let { (start, end) -> DateRangeUtils.formatDateRange(start, end) }
     }
 
     // The brief is written off the main thread; hand the finished file to the share sheet.
@@ -285,7 +282,7 @@ fun ConnectorAnalysisScreen(
 
                 Spacer(modifier = Modifier.height(Spacing.sm))
                 Text(
-                    text = "Covering $rangeLabel",
+                    text = rangeLabel?.let { "Covering $it" } ?: "Resolving dates…",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -329,7 +326,8 @@ fun ConnectorAnalysisScreen(
                     preview.previousExpenseChangePercent?.let { change ->
                         SummaryRow(
                             label = "vs previous period",
-                            value = "${if (change >= 0) "+" else ""}${"%.1f".format(change)}%"
+                            value = "${if (change >= 0) "+" else ""}${"%.1f".format(change)}%",
+                            caption = previousRangeLabel?.let { "compared with $it" }
                         )
                     }
                     if (preview.categories.isNotEmpty()) {
@@ -575,7 +573,7 @@ fun ConnectorAnalysisScreen(
 }
 
 @Composable
-private fun SummaryRow(label: String, value: String) {
+private fun SummaryRow(label: String, value: String, caption: String? = null) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -583,11 +581,20 @@ private fun SummaryRow(label: String, value: String) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (caption != null) {
+                Text(
+                    text = caption,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                )
+            }
+        }
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,

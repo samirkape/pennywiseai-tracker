@@ -61,7 +61,9 @@ object SpendAnalysisBuilder {
         endDate: LocalDate,
         currency: String,
         categorySplits: Map<Long, Map<String, BigDecimal>> = emptyMap(),
-        loanDirections: Map<Long, LoanDirection> = emptyMap()
+        loanDirections: Map<Long, LoanDirection> = emptyMap(),
+        previousStartDate: LocalDate? = null,
+        previousEndDate: LocalDate? = null
     ): SpendAnalysis {
         val aliasRegistry = AccountAliasRegistry()
         val included = transactions.filter { !it.isExcludedFromTracking && it.amount.signum() > 0 }
@@ -256,6 +258,8 @@ object SpendAnalysisBuilder {
             window = window,
             startDate = startDate,
             endDate = endDate,
+            previousStartDate = previousStartDate,
+            previousEndDate = previousEndDate,
             currency = currency,
             grossExpense = grossExpense,
             refundsReceived = refundsReceived,

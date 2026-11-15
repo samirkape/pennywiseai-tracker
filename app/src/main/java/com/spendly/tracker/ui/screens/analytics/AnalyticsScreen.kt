@@ -152,6 +152,8 @@ fun AnalyticsScreen(
     var showDateRangePicker by rememberSaveable { mutableStateOf(false) }
     var showChartTypeSelector by remember { mutableStateOf(false) }
     var categoryView by rememberSaveable { mutableStateOf(CategoryView.BARS) }
+    // Which series the trend chart plots: 0 = Spending, 1 = Income, 2 = Outflow.
+    var trendSeries by rememberSaveable { mutableStateOf(0) }
     var selectedOverviewTab by rememberSaveable { mutableStateOf(AnalyticsOverviewTab.SPENDING) }
 
     val tabs = AnalyticsOverviewTab.entries
@@ -266,6 +268,31 @@ fun AnalyticsScreen(
         }
     }
     val trendPoints = remember(uiState.spendingTrend) { uiState.spendingTrend.toTimePoints() }
+
+    // The trend chart plots one series at a time; "Compare" draws spending and income
+    // on the same axis so the gap between them is obvious.
+    val trendSeriesList = remember(uiState.spendingTrend, uiState.incomeTrend) {
+        val spending = TimeSeriesSeries(
+            name = "Spending",
+            points = uiState.spendingTrend.toTimePoints(),
+            color = palette.accent,
+            style = TimeSeriesStyle.LINE,
+            filled = true,
+        )
+        val income = TimeSeriesSeries(
+            name = "Income",
+            points = uiState.incomeTrend.toTimePoints(),
+            color = palette.positive,
+            style = TimeSeriesStyle.LINE,
+            filled = false,
+        )
+        listOf(spending, income)
+    }
+    val visibleTrendSeries = when (trendSeries) {
+        1 -> listOf(trendSeriesList[1])
+        2 -> listOf(trendSeriesList[0], trendSeriesList[1])
+        else -> listOf(trendSeriesList[0])
+    }
 
     fun drillDownToTransactions(
         category: String? = null,
@@ -552,51 +579,16 @@ fun AnalyticsScreen(
 
                     @Composable
                     fun LineOrBarChart(type: ChartType) {
-                        var trendSeries by rememberSaveable { mutableStateOf(0) } // 0 = Spending, 1 = Income, 2 = Outflow
-
-                        val palette = chartPalette()
-                        // Build trend series from ViewModel state
-                        val trendSeriesList = remember(uiState.spendingTrend, uiState.incomeTrend, uiState.outflowTrend, selectedCurrency) {
-                            listOf(
-                                TimeSeriesSeries(
-                                    name = "Spending",
-                                    points = uiState.spendingTrend.toTimePoints(),
-                                    color = palette.accent,
-                                    style = TimeSeriesStyle.LINE,
-                                    filled = true,
-                                ),
-                                TimeSeriesSeries(
-                                    name = "Income",
-                                    points = uiState.incomeTrend.toTimePoints(),
-                                    color = palette.positive,
-                                    style = TimeSeriesStyle.LINE,
-                                    filled = false,
-                                ),
-                                TimeSeriesSeries(
-                                    name = "Outflow",
-                                    points = uiState.outflowTrend.toTimePoints(),
-                                    color = palette.negative,
-                                    style = TimeSeriesStyle.LINE,
-                                    filled = false,
-                                ),
-                            )
-                        }
-
-                        SectionHeaderV2(
-                            title = "Spend trend",
-                            action = {
-                                ChartSegmentedControl(
-                                    options = listOf("Spending", "Income", "Outflow"),
-                                    selectedIndex = trendSeries,
-                                    onSelect = { trendSeries = it },
-                                    modifier = Modifier.widthIn(max = 240.dp),
-                                )
-                            },
-                        )
-
                         ChartCard {
+                            // Which series the trend shows: spending, income or both together.
+                            ChartSegmentedControl(
+                                options = listOf("Spending", "Income", "Compare"),
+                                selectedIndex = trendSeries,
+                                onSelect = { trendSeries = it },
+                            )
+                            Spacer(modifier = Modifier.height(Spacing.sm))
                             TimeSeriesChart(
-                                series = trendSeriesList.take(trendSeries + 1).reversed(),
+                                series = visibleTrendSeries,
                                 currency = selectedCurrency,
                                 height = 190.dp,
                             )
@@ -621,22 +613,15 @@ fun AnalyticsScreen(
         if (uiState.categoryBreakdown.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    SectionHeaderV2(
-                        title = "Spending by category",
-                        action = {
-                            SectionLinkAction(
-                                text = if (categoryView == CategoryView.BARS) "Table" else "Bars",
-                                onClick = {
-                                    categoryView = if (categoryView == CategoryView.BARS) {
-                                        CategoryView.TABLE
-                                    } else {
-                                        CategoryView.BARS
-                                    }
-                                },
-                            )
-                        },
-                    )
+                    SectionHeaderV2(title = "Spending by category")
                     ChartCard(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp)) {
+                        // Bars compare amounts, the donut shows the mix, the table lists numbers.
+                        ChartSegmentedControl(
+                            options = listOf("Bars", "Donut", "Table"),
+                            selectedIndex = categoryView.ordinal,
+                            onSelect = { categoryView = CategoryView.entries[it] },
+                        )
+                        Spacer(modifier = Modifier.height(Spacing.sm))
                         CategoryBreakdown(
                             slices = categorySlices,
                             currency = selectedCurrency,

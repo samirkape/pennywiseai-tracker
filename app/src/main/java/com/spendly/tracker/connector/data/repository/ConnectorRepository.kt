@@ -66,6 +66,28 @@ class ConnectorRepository @Inject constructor(
     ): SpendAnalysis =
         analysisRepository.buildAnalysis(window, useCalendarMonths = useCalendarMonths)
 
+    /**
+     * The exact dates a window covers, so the screen can label the period before the
+     * analysis has been built. Month windows follow the user's pay cycle.
+     */
+    suspend fun resolveWindowRange(
+        window: AnalysisWindow,
+        useCalendarMonths: Boolean = false
+    ): Pair<java.time.LocalDate, java.time.LocalDate> =
+        analysisRepository.resolveWindowRange(window, useCalendarMonths = useCalendarMonths)
+
+    /** The dates the current window is compared against. */
+    suspend fun resolvePreviousWindowRange(
+        window: AnalysisWindow,
+        currentRange: Pair<java.time.LocalDate, java.time.LocalDate>,
+        useCalendarMonths: Boolean = false
+    ): Pair<java.time.LocalDate, java.time.LocalDate> =
+        analysisRepository.resolvePreviousWindowRange(
+            window,
+            currentRange = currentRange,
+            useCalendarMonths = useCalendarMonths
+        )
+
     /** Brief plus the optional per-transaction rows used by the share sheet. */
     suspend fun buildBrief(
         window: AnalysisWindow,
