@@ -6,9 +6,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -46,8 +49,10 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Height of the donut canvas; the ring is sized from the smaller canvas edge. */
-private val DONUT_HEIGHT = 168.dp
+/** Ring diameter as a share of the available width, with bounds for small and large screens. */
+private const val DONUT_WIDTH_FRACTION = 0.48f
+private val MIN_DONUT = 132.dp
+private val MAX_DONUT = 196.dp
 
 /**
  * Donut chart for the category mix.
@@ -75,16 +80,23 @@ fun CategoryDonut(
     val total = remember(slices) { slices.fold(BigDecimal.ZERO) { acc, slice -> acc + slice.amount } }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(DONUT_HEIGHT),
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
+            // The ring takes about half the card width, capped so it never dominates
+            // the legend underneath it.
+            val diameter = (maxWidth * DONUT_WIDTH_FRACTION).coerceIn(MIN_DONUT, MAX_DONUT)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(diameter),
+                contentAlignment = Alignment.Center,
+            ) {
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(DONUT_HEIGHT)
+                    .height(diameter)
                     .pointerInput(slices) {
                         detectTapGestures { offset ->
                             val canvasWidth = size.width.toFloat()
@@ -154,6 +166,7 @@ fun CategoryDonut(
                     maxLines = 1,
                 )
             }
+            }
         }
 
         Spacer(Modifier.height(12.dp))
@@ -204,14 +217,16 @@ private fun DonutLegendCell(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
+            .padding(vertical = 4.dp)
+            .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        // The bar spans both lines so every entry reads as one block.
         Box(
             modifier = Modifier
                 .width(3.dp)
-                .height(26.dp)
+                .fillMaxHeight()
                 .clip(RoundedCornerShape(2.dp))
                 .background(slice.color)
         )

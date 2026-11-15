@@ -82,8 +82,6 @@ fun CategoryBreakdown(
     Column(modifier = modifier.fillMaxWidth()) {
         when (view) {
             CategoryView.BARS -> {
-                ProportionStrip(slices = sorted)
-                Spacer(Modifier.height(14.dp))
                 visible.forEach { slice ->
                     CategoryBarRow(slice = slice, currency = currency, onClick = { onSelect(slice) })
                 }
@@ -125,52 +123,6 @@ fun CategoryBreakdown(
                     contentDescription = null,
                     modifier = Modifier.size(14.dp),
                     tint = palette.textSecondary,
-                )
-            }
-        }
-    }
-}
-
-/** 100% stacked strip: category proportions without a donut's footprint. */
-@Composable
-private fun ProportionStrip(slices: List<CategorySlice>) {
-    val palette = chartPalette()
-    if (slices.size < 2) return
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(8.dp)
-            .clip(CircleShape),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        slices.forEach { slice ->
-            val weight = slice.share.coerceAtLeast(0.001f)
-            Box(
-                modifier = Modifier
-                    .weight(weight)
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .background(slice.color.copy(alpha = 0.9f)),
-            )
-        }
-    }
-    Spacer(Modifier.height(6.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        slices.take(3).forEach { slice ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Box(
-                    Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(slice.color),
-                )
-                Text(
-                    text = "${(slice.share * 100).toInt()}%",
-                    fontSize = 10.sp,
-                    color = palette.textSecondary,
                 )
             }
         }
