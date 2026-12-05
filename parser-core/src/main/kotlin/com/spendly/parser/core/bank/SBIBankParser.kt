@@ -573,11 +573,33 @@ class SBIBankParser : BaseIndianBankParser() {
             return false
         }
 
+        // Skip SBI Card "Bill Pay Alert" / "Fetch and Pay" reminders: a biller's
+        // bill is due, no money has moved yet (#1255).
+        if (lowerMessage.contains("bill pay alert") || lowerMessage.contains("fetch and pay bill")) {
+            return false
+        }
+
         // Skip credit card application status messages
         if (lowerMessage.contains("sbi card application") ||
             lowerMessage.contains("process your app.no") ||
             lowerMessage.contains("track your application status")
         ) {
+            return false
+        }
+
+        // Skip NEFT delivery confirmations for an OUTGOING transfer:
+        // "Your NEFT of Rs X with UTR ... credited to Beneficiary AC NO. XXxxxx
+        // at <IFSC> on <date>". The money left on the account's own debit SMS;
+        // this one only reports that it reached the beneficiary, and reading the
+        // word "credited" booked it as income. Same reasoning as Federal Bank's
+        // outgoing-confirmation skip (#547).
+        if (lowerMessage.contains("credited to beneficiary")) {
+            return false
+        }
+
+        // Skip staff-facing alerts ("… credited in CA no. … Please Contact customer to
+        // explore possibility of retention of funds"): sent to branch staff, not the payee.
+        if (lowerMessage.contains("retention of funds")) {
             return false
         }
 

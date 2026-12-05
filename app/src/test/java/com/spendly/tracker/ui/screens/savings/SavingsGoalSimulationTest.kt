@@ -43,6 +43,46 @@ class SavingsGoalSimulationTest {
     )
 
     @Test
+    fun extraSpending_reducesDeadlineSavingsByTheAmountSpentOverRemainingMonths() {
+        val plan = plan(
+            remainingToSave = BigDecimal("1000.00"),
+            monthlySavingsNeeded = BigDecimal("333.33"),
+            remainingMonths = 3,
+            actualSaved = BigDecimal("200.00"),
+        )
+
+        assertEquals(BigDecimal("1200.00"), plan.savedAtDeadlineWithExtraSpend(BigDecimal.ZERO, repeatMonthly = true))
+        assertEquals(BigDecimal("898.50"), plan.savedAtDeadlineWithExtraSpend(BigDecimal("100.50"), repeatMonthly = true))
+    }
+
+    @Test
+    fun oneTimeSpending_reducesDeadlineSavingsOnlyOnce() {
+        val plan = plan(remainingMonths = 3, actualSaved = BigDecimal(500))
+
+        assertEquals(
+            BigDecimal("12399.50"),
+            plan.savedAtDeadlineWithExtraSpend(BigDecimal("100.50"), repeatMonthly = false),
+        )
+    }
+
+    @Test
+    fun extraSpending_beyondPlannedContributions_preservesExistingSavings() {
+        val plan = plan(actualSaved = BigDecimal(500)).copy(kind = SavingsGoalKind.FIXED)
+
+        assertEquals(BigDecimal(500), plan.savedAtDeadlineWithExtraSpend(BigDecimal(2_000), repeatMonthly = true))
+    }
+
+    @Test
+    fun deadlineSavingsPercent_usesIncomeForRateGoalsAndTargetForFixedGoals() {
+        val plan = plan()
+        val saved = plan.savedAtDeadlineWithExtraSpend(BigDecimal(250), repeatMonthly = true)
+
+        assertEquals(BigDecimal("37.50"), plan.deadlineSavingsPercent(saved))
+        assertEquals(BigDecimal("75.00"), plan.copy(kind = SavingsGoalKind.FIXED).deadlineSavingsPercent(saved))
+        assertNull(plan.copy(projectedTotalIncome = BigDecimal.ZERO).deadlineSavingsPercent(saved))
+    }
+
+    @Test
     fun extraSavings_shortensTimeToGoal() {
         val simulation = simulateExtraSavings(
             plan = plan(),

@@ -1,12 +1,14 @@
 package com.spendly.tracker.connector.data.analysis
 
 import com.spendly.tracker.connector.domain.AnalysisWindow
+import com.spendly.tracker.connector.domain.Beneficiary
+import com.spendly.tracker.connector.domain.BeneficiarySpend
 import com.spendly.tracker.connector.domain.CategoryMonthSpend
 import com.spendly.tracker.connector.domain.CategorySpend
-import com.spendly.tracker.connector.domain.Essentiality
 import com.spendly.tracker.connector.domain.ExpenseBehaviour
 import com.spendly.tracker.connector.domain.FinancialHealth
 import com.spendly.tracker.connector.domain.FinancialType
+import com.spendly.tracker.connector.domain.FlexibilitySpend
 import com.spendly.tracker.connector.domain.FlowSummary
 import com.spendly.tracker.connector.domain.MerchantPrivacy
 import com.spendly.tracker.connector.domain.MerchantSpend
@@ -16,13 +18,18 @@ import com.spendly.tracker.connector.domain.MonthBreakdown
 import com.spendly.tracker.connector.domain.MonthMoneyMoved
 import com.spendly.tracker.connector.domain.MonthSpend
 import com.spendly.tracker.connector.domain.NamedExpense
+import com.spendly.tracker.connector.domain.NatureSpend
 import com.spendly.tracker.connector.domain.PaymentMethod
+import com.spendly.tracker.connector.domain.Recurrence
+import com.spendly.tracker.connector.domain.RecurrenceSpend
 import com.spendly.tracker.connector.domain.RecurringSpend
 import com.spendly.tracker.connector.domain.RefundKind
 import com.spendly.tracker.connector.domain.RefundKindSpend
 import com.spendly.tracker.connector.domain.RefundMatchStatus
 import com.spendly.tracker.connector.domain.RefundSummary
 import com.spendly.tracker.connector.domain.SpendAnalysis
+import com.spendly.tracker.connector.domain.SpendingFlexibility
+import com.spendly.tracker.connector.domain.SpendingNature
 import com.spendly.tracker.connector.domain.SpendingSpike
 import com.spendly.tracker.connector.domain.TagSpend
 import com.spendly.tracker.connector.domain.UnmatchedRefund
@@ -117,7 +124,10 @@ object SpendAnalysisBuilder {
         val categoryGross = mutableMapOf<String, BigDecimal>()
         val categoryRefunds = mutableMapOf<String, BigDecimal>()
         val categoryCounts = mutableMapOf<String, Int>()
-        val categoryEssentiality = mutableMapOf<String, MutableMap<Essentiality, Int>>()
+        val categoryNature = mutableMapOf<String, MutableMap<SpendingNature, Int>>()
+        val categoryFlexibility = mutableMapOf<String, MutableMap<SpendingFlexibility, Int>>()
+        val categoryBeneficiary = mutableMapOf<String, MutableMap<Beneficiary, Int>>()
+        val categoryRecurrence = mutableMapOf<String, MutableMap<Recurrence, Int>>()
         val categoryBehaviour = mutableMapOf<String, MutableMap<ExpenseBehaviour, Int>>()
 
         expenses.forEach { row ->
@@ -133,10 +143,18 @@ object SpendAnalysisBuilder {
                 categoryRefunds[category] =
                     (categoryRefunds[category] ?: BigDecimal.ZERO) + (gross - amount)
             }
-            categoryEssentiality.getOrPut(categoryOf(row.entity)) { mutableMapOf() }
-                .merge(row.essentiality, 1, Int::plus)
-            categoryBehaviour.getOrPut(categoryOf(row.entity)) { mutableMapOf() }
-                .merge(row.behaviour, 1, Int::plus)        }
+            val category = categoryOf(row.entity)
+            categoryNature.getOrPut(category) { mutableMapOf() }
+                .merge(row.nature, 1, Int::plus)
+            categoryFlexibility.getOrPut(category) { mutableMapOf() }
+                .merge(row.flexibility, 1, Int::plus)
+            categoryBeneficiary.getOrPut(category) { mutableMapOf() }
+                .merge(row.beneficiary, 1, Int::plus)
+            categoryRecurrence.getOrPut(category) { mutableMapOf() }
+                .merge(row.recurrence, 1, Int::plus)
+            categoryBehaviour.getOrPut(category) { mutableMapOf() }
+                .merge(row.behaviour, 1, Int::plus)
+        }
 
         val allCategories = categoryGross.keys.sorted()
         val categoryTotals = allCategories.map { category ->
@@ -150,13 +168,49 @@ object SpendAnalysisBuilder {
                 netExpense = net,
                 shareOfNetSpendingPercent = percentOf(net, netExpense),
                 transactionCount = categoryCounts[category] ?: 0,
-                essentiality = dominantEssentiality(categoryEssentiality[category]),
+                nature = dominantNature(categoryNature[category]),
+                flexibility = dominantFlexibility(categoryFlexibility[category]),
+                beneficiary = dominantBeneficiary(categoryBeneficiary[category]),
+                recurrence = dominantRecurrence(categoryRecurrence[category]),
                 behaviour = dominantBehaviour(categoryBehaviour[category])
             )
         }.sortedWith(
             compareByDescending<CategorySpend> { it.netExpense }.thenBy { it.category }
         )
         val categories = categoryTotals.take(MAX_CATEGORIES)
+
+        // ---- Independent classification rollups -----------------------------
+        // These are the answers to "how much was essential / lifestyle /
+        // obligation", "how much could I control", "who was it for" and "how
+        // much was irregular". They are computed from the rows, not from the
+        // category totals, so a category that mixes natures is split correctly.
+        val byNature = rollupTotals(expenses, netByRow) { it.nature }
+            .map { (nature, value) -> NatureSpend(nature, money(value.first), value.second) }
+            .sortedWith(compareByDescending<NatureSpend> { it.netExpense }.thenBy { it.nature.label })
+        val byFlexibility = rollupTotals(expenses, netByRow) { it.flexibility }
+            .map { (flexibility, value) ->
+                FlexibilitySpend(flexibility, money(value.first), value.second)
+            }
+            .sortedWith(
+                compareByDescending<FlexibilitySpend> { it.netExpense }
+                    .thenBy { it.flexibility.label }
+            )
+        val byBeneficiary = rollupTotals(expenses, netByRow) { it.beneficiary }
+            .map { (beneficiary, value) ->
+                BeneficiarySpend(beneficiary, money(value.first), value.second)
+            }
+            .sortedWith(
+                compareByDescending<BeneficiarySpend> { it.netExpense }
+                    .thenBy { it.beneficiary.label }
+            )
+        val byRecurrence = rollupTotals(expenses, netByRow) { it.recurrence }
+            .map { (recurrence, value) ->
+                RecurrenceSpend(recurrence, money(value.first), value.second)
+            }
+            .sortedWith(
+                compareByDescending<RecurrenceSpend> { it.netExpense }
+                    .thenBy { it.recurrence.label }
+            )
 
         // ---- Merchants, recurring, largest ----------------------------------
         val merchants = buildMerchants(expenses, netByRow)
@@ -225,7 +279,10 @@ object SpendAnalysisBuilder {
             netExpense = netExpense,
             totalInvestments = moneyMoved?.investments?.amount ?: BigDecimal.ZERO,
             recurring = recurring,
-            categories = categoryTotals
+            categories = categoryTotals,
+            byNature = byNature,
+            byFlexibility = byFlexibility,
+            byRecurrence = byRecurrence
         )
 
         // ---- Data quality ---------------------------------------------------
@@ -270,6 +327,10 @@ object SpendAnalysisBuilder {
             refundCount = refunds.size,
             dailyAverage = dailyAverage,
             categories = categories,
+            natureTotals = byNature,
+            flexibilityTotals = byFlexibility,
+            beneficiaryTotals = byBeneficiary,
+            recurrenceTotals = byRecurrence,
             merchants = merchants,
             monthlyTrend = monthlyTrend,
             months = months,
@@ -297,16 +358,22 @@ object SpendAnalysisBuilder {
         val type = TransactionClassifier.financialType(entity, entity.loanId?.let { loanDirections[it] })
         val merchantOriginal = privacyMerchant(entity)
         val merchantNormalized = MerchantNormalizer.normalizeOrFallback(merchantOriginal)
+        val classification = TransactionClassifier.classificationOf(
+            entity,
+            type,
+            merchantOccurrences[merchantNormalized] ?: 1,
+            merchantOriginal
+        )
         Row(
             entity = entity,
             type = type,
             paymentMethod = TransactionClassifier.paymentMethod(entity),
-            essentiality = TransactionClassifier.essentialityOf(entity, type),
-            behaviour = TransactionClassifier.behaviourOf(
-                entity,
-                type,
-                merchantOccurrences[merchantNormalized] ?: 1
-            ),
+            nature = classification.nature,
+            flexibility = classification.flexibility,
+            beneficiary = classification.beneficiary,
+            recurrence = classification.recurrence,
+            behaviour = classification.behaviour,
+            subcategory = classification.subcategory,
             merchantOriginal = merchantOriginal,
             merchantNormalized = merchantNormalized,
             accountAlias = aliasRegistry.aliasFor(entity),
@@ -324,8 +391,12 @@ object SpendAnalysisBuilder {
         val entity: TransactionEntity,
         val type: FinancialType,
         val paymentMethod: PaymentMethod,
-        val essentiality: Essentiality,
+        val nature: SpendingNature,
+        val flexibility: SpendingFlexibility,
+        val beneficiary: Beneficiary,
+        val recurrence: Recurrence,
         val behaviour: ExpenseBehaviour,
+        val subcategory: String?,
         val merchantOriginal: String,
         val merchantNormalized: String,
         val accountAlias: String?,
@@ -715,7 +786,10 @@ object SpendAnalysisBuilder {
         netExpense: BigDecimal,
         totalInvestments: BigDecimal,
         recurring: List<RecurringSpend>,
-        categories: List<CategorySpend>
+        categories: List<CategorySpend>,
+        byNature: List<NatureSpend>,
+        byFlexibility: List<FlexibilitySpend>,
+        byRecurrence: List<RecurrenceSpend>
     ): FinancialHealth {
         val monthCount = months.size.coerceAtLeast(1)
         val monthlySpend = months.map { it.netExpense }
@@ -725,9 +799,21 @@ object SpendAnalysisBuilder {
         val cashSavings = money(totalIncome.subtract(netExpense))
         val averageSavings = cashSavings.divide(BigDecimal(monthCount), 2, RoundingMode.HALF_UP)
 
-        val essential = money(categories.filter { it.essentiality == Essentiality.ESSENTIAL }
+        val essential = money(byNature.filter { it.nature == SpendingNature.ESSENTIAL }
             .fold(BigDecimal.ZERO) { acc, item -> acc + item.netExpense })
-        val discretionary = money(categories.filter { it.essentiality == Essentiality.DISCRETIONARY }
+        val lifestyle = money(byNature.filter { it.nature == SpendingNature.LIFESTYLE }
+            .fold(BigDecimal.ZERO) { acc, item -> acc + item.netExpense })
+        val obligation = money(byNature.filter { it.nature == SpendingNature.OBLIGATION }
+            .fold(BigDecimal.ZERO) { acc, item -> acc + item.netExpense })
+        val nonDiscretionary = money(
+            byFlexibility.filter { it.flexibility == SpendingFlexibility.NON_DISCRETIONARY }
+                .fold(BigDecimal.ZERO) { acc, item -> acc + item.netExpense }
+        )
+        val discretionary = money(
+            byFlexibility.filter { it.flexibility == SpendingFlexibility.DISCRETIONARY }
+                .fold(BigDecimal.ZERO) { acc, item -> acc + item.netExpense }
+        )
+        val irregular = money(byRecurrence.filter { it.recurrence == Recurrence.ONE_OFF }
             .fold(BigDecimal.ZERO) { acc, item -> acc + item.netExpense })
         val fixed = money(categories.filter { it.behaviour == ExpenseBehaviour.FIXED }
             .fold(BigDecimal.ZERO) { acc, item -> acc + item.netExpense })
@@ -763,7 +849,11 @@ object SpendAnalysisBuilder {
                 null
             },
             essentialRatioPercent = percentOrNull(essential, netExpense),
+            lifestyleRatioPercent = percentOrNull(lifestyle, netExpense),
+            obligationRatioPercent = percentOrNull(obligation, netExpense),
+            nonDiscretionaryRatioPercent = percentOrNull(nonDiscretionary, netExpense),
             discretionaryRatioPercent = percentOrNull(discretionary, netExpense),
+            irregularSpendPercent = percentOrNull(irregular, netExpense),
             fixedRatioPercent = percentOrNull(fixed, netExpense),
             investmentRatePercent = percentOrNull(totalInvestments, totalIncome),
             totalInvestments = totalInvestments,
@@ -841,6 +931,9 @@ object SpendAnalysisBuilder {
         val uncategorized = included.count { it.category.isBlank() }
         val unknownPayment = rows.count { it.paymentMethod == PaymentMethod.UNKNOWN }
         val missingMerchant = included.count { it.merchantName.isBlank() }
+        val unknownNature = rows.count {
+            it.type == FinancialType.EXPENSE && it.nature == SpendingNature.UNKNOWN
+        }
 
         return com.spendly.tracker.connector.domain.DataQualityReport(
             periodStart = startDate,
@@ -870,7 +963,8 @@ object SpendAnalysisBuilder {
             categoriesOmitted = categoriesOmitted,
             merchantsOmitted = merchantsOmitted,
             monthlyCategoryRowsOmitted = monthlyCategoryRowsOmitted,
-            zeroAmountTransactions = zeroAmountTransactions
+            zeroAmountTransactions = zeroAmountTransactions,
+            unknownSpendingNatureCount = unknownNature
         )
     }
 
@@ -933,11 +1027,37 @@ object SpendAnalysisBuilder {
         }
     }
 
-    private fun dominantEssentiality(counts: Map<Essentiality, Int>?): Essentiality =
-        counts?.maxByOrNull { it.value }?.key ?: Essentiality.UNKNOWN
+    private fun dominantNature(counts: Map<SpendingNature, Int>?): SpendingNature =
+        counts?.maxByOrNull { it.value }?.key ?: SpendingNature.UNKNOWN
+
+    private fun dominantFlexibility(counts: Map<SpendingFlexibility, Int>?): SpendingFlexibility =
+        counts?.maxByOrNull { it.value }?.key ?: SpendingFlexibility.UNKNOWN
+
+    private fun dominantBeneficiary(counts: Map<Beneficiary, Int>?): Beneficiary =
+        counts?.maxByOrNull { it.value }?.key ?: Beneficiary.UNKNOWN
+
+    private fun dominantRecurrence(counts: Map<Recurrence, Int>?): Recurrence =
+        counts?.maxByOrNull { it.value }?.key ?: Recurrence.UNKNOWN
 
     private fun dominantBehaviour(counts: Map<ExpenseBehaviour, Int>?): ExpenseBehaviour =
         counts?.maxByOrNull { it.value }?.key ?: ExpenseBehaviour.UNKNOWN
+
+    /** Net spend and row count for one classification dimension. */
+    private fun <T> rollupTotals(
+        expenses: List<Row>,
+        netByRow: Map<Long, BigDecimal>,
+        dimension: (Row) -> T
+    ): Map<T, Pair<BigDecimal, Int>> {
+        val amounts = mutableMapOf<T, BigDecimal>()
+        val counts = mutableMapOf<T, Int>()
+        expenses.forEach { row ->
+            val key = dimension(row)
+            amounts[key] = (amounts[key] ?: BigDecimal.ZERO) +
+                (netByRow[row.entity.id] ?: row.entity.amount)
+            counts[key] = (counts[key] ?: 0) + 1
+        }
+        return amounts.mapValues { (key, amount) -> amount to (counts[key] ?: 0) }
+    }
 
     /** All money in the brief carries two decimals. */
     private fun money(value: BigDecimal): BigDecimal = value.setScale(2, RoundingMode.HALF_UP)

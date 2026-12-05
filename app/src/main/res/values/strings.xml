@@ -1,14 +1,45 @@
 <resources>
     <string name="app_name">Spendly</string>
-    <!-- AdMob App ID — test ID, replace with real ID before release -->
-    <string name="admob_app_id" translatable="false">ca-app-pub-6566505708582700~9646599300</string>
+    <string name="settings_plus_heading">Spendly Plus</string>
+    <string name="settings_monthly_report">Spending report</string>
+    <string name="settings_monthly_report_summary">By calendar month or pay period</string>
     <!-- User-facing product name; not overridden by debug (unlike app_name). -->
     <string name="brand_display_name">Spendly</string>
     <!-- Formatted: first arg is app display name (e.g. Spendly) -->
     <string name="app_ai_title">%1$s AI</string>
     <string name="cd_navigate_up">Navigate up</string>
     <string name="widget_name_budget">Budget Overview</string>
-    <string name="widget_description_budget">Shows your monthly budget progress, savings, and daily allowance at a glance.</string>
+    <string name="widget_description_budget">See what you can spend and when your budget resets.</string>
+    <string name="widget_budget_title">Budget</string>
+    <string name="widget_budget_percent_used">%1$d%% used</string>
+    <string name="widget_budget_of_limit">of %1$s</string>
+    <string name="widget_budget_per_day">%1$s/day</string>
+    <string name="widget_budget_saved">Saved %1$s</string>
+    <string name="widget_budget_overspent">Over %1$s</string>
+    <string name="widget_summary_left">Left in budget</string>
+    <string name="widget_summary_over">Over budget</string>
+    <string name="widget_budget_left_label">Left to spend</string>
+    <string name="widget_budget_over_label">Over by</string>
+    <string name="widget_budget_empty_title">No budget yet</string>
+    <string name="widget_budget_empty_hint">Set a monthly limit to see what\'s left.</string>
+    <string name="widget_budget_create">Create budget</string>
+    <string name="widget_budget_preview_meta">of 3,600 · 120/day</string>
+    <string name="widget_budget_limit">%1$s budget</string>
+    <string name="widget_budget_daily_allowance">%1$s/day available</string>
+    <string name="widget_budget_resets_today">Resets today</string>
+    <plurals name="widget_budget_until_reset">
+        <item quantity="one">day until reset</item>
+        <item quantity="other">days until reset</item>
+    </plurals>
+    <plurals name="widget_budget_days_to_reset">
+        <item quantity="one">%1$d day to reset</item>
+        <item quantity="other">%1$d days to reset</item>
+    </plurals>
+    <string name="widget_budget_preview_left">₹6,840</string>
+    <string name="widget_budget_preview_days">12</string>
+    <string name="widget_budget_preview_reset">days until reset</string>
+    <string name="widget_budget_preview_allowance">₹570/day available</string>
+    <string name="widget_budget_preview_limit">₹24,000 budget</string>
     <string name="widget_loading">Loading widget…</string>
     <string name="widget_name_recent">Recent Transactions</string>
     <string name="widget_description_recent">View your monthly spend and latest transactions at a glance.</string>
@@ -77,6 +108,15 @@
     <string name="pay_period_explorer_spent_through">Spent through selected day</string>
     <string name="pay_period_explorer_chart_caption">Cumulative spend in this period (selected currency)</string>
     <string name="pay_period_explorer_view_transactions">View transactions in this period</string>
+
+    <string name="category_analytics_spending">Category spending</string>
+    <string name="category_analytics_empty">No spending in this category for the selected period.</string>
+    <string name="category_analytics_top_merchants">Top merchants</string>
+    <string name="category_analytics_view_transactions">View transactions</string>
+    <plurals name="category_analytics_transactions">
+        <item quantity="one">%d transaction</item>
+        <item quantity="other">%d transactions</item>
+    </plurals>
 
     <!-- Transaction edit: category suggestions -->
     <string name="txn_edit_suggested_merchant">Suggested for %1$s</string>
@@ -222,6 +262,25 @@
     <string name="quick_keyword_info_body">Choose how keywords match SMS and parsed fields—contains, starts with, is exactly, and more. New SMS transactions are labeled automatically.</string>
     <string name="quick_keyword_empty">No keyword rules yet. Tap + to add one.</string>
     <string name="quick_keyword_section_active">Your keyword rules</string>
+    <string name="transaction_options">Transaction options</string>
+    <string name="create_smart_rule">Create smart rule</string>
+    <string name="smart_rule_categorize_merchant">Categorize %1$s</string>
+    <string name="smart_rule_source_unavailable">Couldn’t load this transaction.</string>
+    <string name="smart_rule_save_failed">Couldn’t save the rule. Try again.</string>
+    <string name="smart_rule_field_sms_sender">SMS Sender</string>
+    <string name="smart_rule_field_currency">Currency</string>
+    <string name="smart_rule_field_account">Account Last 4</string>
+    <string name="smart_rule_field_from_account">From Account Last 4</string>
+    <string name="smart_rule_field_to_account">To Account Last 4</string>
+    <string name="smart_rule_field_reference">Reference</string>
+    <string name="smart_rule_field_balance">Balance After Transaction</string>
+    <string name="smart_rule_custom_condition">Custom Condition</string>
+    <string name="smart_rule_sms_text_hint">Keep the phrase that repeats in future messages.</string>
+    <string name="smart_rules_history_would_delete">%1$d would be deleted</string>
+    <string name="smart_rules_history_sample_delete">Would be deleted</string>
+    <string name="smart_rules_history_deleted">Transactions deleted: %1$d</string>
+    <string name="smart_rules_history_uncategorized">Uncategorized (%1$d)</string>
+    <string name="smart_rules_history_delete_all">Delete (%1$d)</string>
     <string name="quick_keyword_footer">Keyword rules run with Smart Rules. Higher priority (lower number) runs first.</string>
     <string name="quick_keyword_card_summary">Keywords: %1$s → merchant %2$s, category %3$s</string>
     <string name="quick_keyword_badge_income_only">Income or credit card only</string>
@@ -319,6 +378,8 @@
     <string name="backup_restore_select_rules">Smart Rules</string>
     <string name="backup_restore_select_loans">Lent &amp; Borrowed</string>
     <string name="backup_restore_select_goals">Goals</string>
+    <string name="backup_restore_select_planned_spending">Planned Spending</string>
+    <string name="backup_restore_select_prepaid">Prepaid Expenses</string>
     <string name="backup_restore_select_exchange_rates">Exchange Rates</string>
     <string name="backup_restore_select_settings">Settings &amp; Preferences</string>
     <string name="backup_restore_select_other">Other Data</string>
@@ -362,6 +423,16 @@
     <string name="home_top_category_empty">no spend yet</string>
     <string name="home_top_category_sub">%1$s · %2$d%%</string>
     <string name="home_search">Search</string>
+    <string name="home_tiles_customize">Customize home</string>
+    <string name="home_tiles_done">Done</string>
+    <string name="home_tile_spending_summary">Spending summary</string>
+    <string name="home_tile_this_week">This week</string>
+    <string name="home_tile_last_seven_days">Last 7 days</string>
+    <string name="home_tile_smart_insights">Smart insights</string>
+    <string name="home_tile_goals">Goals</string>
+    <string name="home_tile_prepaid_expenses">Prepaid expenses</string>
+    <string name="home_tile_loans">Loans</string>
+    <string name="home_tile_transaction_groups">Transaction groups</string>
     <string name="home_help">Tips for categories and tags</string>
     <string name="home_help_title">Categories and tags</string>
     <string name="home_help_categories_title">Categories</string>
@@ -380,13 +451,13 @@
     <string name="home_invested_share_inline">Invested %1$d%%</string>
     <string name="home_actions_title">Quick actions</string>
     <string name="home_action_refresh">Refresh</string>
-    <string name="home_action_refresh_subtitle">Scan SMS for new transactions</string>
+    <string name="home_action_refresh_subtitle">Scan new bank SMS</string>
     <string name="home_action_add">Add transaction</string>
     <string name="home_action_search">Search transactions</string>
     <string name="home_action_budgets">Budgets</string>
     <string name="home_action_analytics">Analytics</string>
     <string name="home_action_full_resync">Full resync</string>
-    <string name="home_action_full_resync_subtitle">Reprocess all SMS and fix past transactions</string>
+    <string name="home_action_full_resync_subtitle">Rescan all bank SMS</string>
     <string name="home_actions_fab">Quick actions</string>
 
     <!-- Home activity feed -->
@@ -476,7 +547,7 @@
     <string name="savings_goal_no_income_period">No income recorded yet in this period</string>
     <string name="savings_goal_overspent_so_far">%1$d%% overspent so far</string>
     <string name="savings_goal_saved_so_far">%1$d%% saved so far</string>
-    <string name="savings_goal_savings_rate">Savings rate %1$d%%</string>
+    <string name="savings_goal_savings_rate">Saved so far · %1$d%%</string>
     <string name="savings_goal_progress_of_target">%1$d%% of %2$s target</string>
     <string name="savings_goal_remaining_to_save">%1$s left to save</string>
     <string name="savings_goal_progress_cd">Savings goal progress: %1$d%% of the target amount</string>
@@ -484,12 +555,32 @@
     <string name="savings_goal_deadline_passed">Deadline passed</string>
     <string name="savings_goal_save_per_month_label">SAVE / MONTH</string>
     <string name="savings_goal_spend_per_month_label">SPENDABLE / MONTH</string>
+    <string name="savings_goal_spend_more">What if I spend more?</string>
+    <string name="savings_spend_more_description">See how extra spending affects what you can save by your goal deadline.</string>
+    <string name="savings_spend_more_one_time">One-time</string>
+    <string name="savings_spend_more_monthly">Monthly</string>
+    <string name="savings_spend_more_one_time_amount">One-time expense</string>
+    <string name="savings_spend_more_amount">Extra spending per month</string>
+    <string name="savings_spend_more_invalid">Enter a valid amount of zero or more.</string>
+    <string name="savings_spend_more_projected">%1$s saved by %2$s</string>
+    <string name="savings_spend_more_savings_rate">Projected savings rate goes from %1$.2f%% to %2$.2f%%.</string>
+    <string name="savings_spend_more_funded_percent">Goal funding goes from %1$.2f%% to %2$.2f%%.</string>
+    <string name="savings_spend_more_hide_calculation">Hide calculation</string>
+    <string name="savings_spend_more_math_monthly">Monthly extra spending of %1$s × %2$d = %3$s through the deadline.</string>
+    <string name="savings_spend_more_math_one_time">The one-time expense adds %1$s in spending.</string>
+    <string name="savings_spend_more_math_limit">Extra spending can reduce future savings by up to %1$s. Money already saved stays in the goal.</string>
+    <string name="savings_spend_more_math_projected">%1$s already saved + %2$s still planned − %3$s deducted = %4$s projected at the deadline.</string>
+    <string name="savings_spend_more_math_shortfall">%1$s target − %2$s projected savings = %3$s shortfall.</string>
+    <string name="savings_spend_more_math_funding">%1$s projected savings ÷ %2$s goal target × 100 = %3$.2f%% of your goal funded.</string>
+    <string name="savings_spend_more_math_rate">%1$s projected savings ÷ %2$s projected total income × 100 = a %3$.2f%% savings rate.</string>
+    <string name="savings_spend_more_shortfall">%1$s short of your goal</string>
+    <string name="savings_spend_more_target_met">You would meet your goal.</string>
     <string name="savings_goal_status_no_income">Add income transactions to see how much you can spend each month.</string>
     <string name="savings_goal_status_passed">The goal date has passed. Pick a new deadline to keep planning.</string>
     <string name="savings_goal_status_shortfall">Income alone can\'t cover this. Save %1$s/month or lower the target.</string>
     <string name="savings_goal_status_shortfall_split">Goals need %1$s/month — %2$s here and %3$s for other goals. Lower a target or extend a deadline.</string>
     <string name="savings_goal_status_cut">Spend %1$s less per month to stay on track.</string>
-    <string name="savings_goal_status_on_track">You\'re on track. Keep saving %1$s/month.</string>
+    <string name="savings_goal_status_on_track">On track</string>
     <string name="savings_goal_plan_next_year">Plan next year</string>
     <string name="savings_goal_how_calculated">How is this calculated?</string>
     <string name="savings_goal_planning_period">Planning %1$s – %2$s</string>
@@ -536,6 +627,8 @@
     <string name="savings_history_no_income">No income</string>
 
     <string name="savings_reminder_card_title">Reminder</string>
+    <string name="savings_reminder_edit_schedule">Edit schedule</string>
+    <string name="savings_reminder_schedule_done">Done</string>
     <string name="savings_reminder_card_subtitle">Get a nudge on %1$s at %2$s with your goal progress.</string>
     <string name="savings_reminder_card_subtitle_off">Get a nudge on your chosen days with your goal progress.</string>
     <string name="savings_reminder_day_label">Days</string>
@@ -567,7 +660,7 @@
     <string name="savings_preview_add_income">Add income to see how much you keep each month.</string>
     <string name="savings_preview_last_months">Last %1$d months</string>
     <string name="savings_preview_projected">PROJECTED</string>
-    <string name="savings_preview_next_months">next %1$d months</string>
+    <string name="savings_preview_next_months">Next %1$d months</string>
     <string name="savings_preview_overspent">≈ %1$d%% overspent</string>
     <string name="savings_preview_saved">≈ %1$d%% saved</string>
 
@@ -583,12 +676,14 @@
     <string name="savings_rate_tap_bar">· tap a bar for details</string>
     <string name="savings_rate_tap_bar_current">· * in progress · tap a bar for details</string>
     <string name="savings_rate_projected">PROJECTED</string>
+    <string name="savings_rate_projection_heading">Savings forecast</string>
+    <string name="savings_rate_projection_horizon">Choose projection period</string>
     <string name="savings_rate_projected_range">PROJECTED · %1$s</string>
     <string name="savings_rate_projection_empty">Add a few days of spending to see a projection.</string>
     <string name="savings_rate_no_estimate">No estimate yet</string>
-    <string name="savings_rate_projection_months">≈ %1$s saved · based on last %2$d months</string>
+    <string name="savings_rate_projection_months">≈ %1$s saved · based on %2$d completed periods</string>
     <string name="savings_rate_projection_current">≈ %1$s saved · based on this month so far</string>
-    <string name="savings_rate_projection_overspent_months">≈ %1$s overspent · based on last %2$d months</string>
+    <string name="savings_rate_projection_overspent_months">≈ %1$s overspent · based on %2$d completed periods</string>
     <string name="savings_rate_projection_overspent_current">≈ %1$s overspent · based on this month so far</string>
     <string name="savings_rate_start_date">Start date</string>
     <string name="savings_rate_end_date">End date</string>
@@ -633,6 +728,9 @@
     <string name="savings_widget_target">%1$d%% target</string>
     <string name="savings_widget_setup">Tap to set up</string>
     <string name="savings_widget_per_month">%1$s/mo needed</string>
+    <string name="savings_widget_due">Due %1$s</string>
+    <string name="savings_widget_saved_label">Saved</string>
+    <string name="savings_widget_funded">%1$d%% funded</string>
     <string name="savings_widget_remaining">%1$s left to save</string>
     <string name="savings_widget_deadline">by %1$s</string>
     <string name="savings_widget_deadline_target">by %1$s · %2$s goal</string>
@@ -643,6 +741,12 @@
     <string name="savings_widget_config_save">Save widget</string>
     <string name="savings_widget_no_income">Add income to start tracking</string>
     <string name="savings_widget_preview_target">70% target</string>
+    <string name="savings_widget_preview_goal_name">Emergency fund</string>
+    <string name="savings_widget_preview_due">Due 31 Mar</string>
+    <string name="savings_widget_preview_saved">₹8,00,000</string>
+    <string name="savings_widget_preview_funded">80% funded</string>
+    <string name="savings_widget_preview_monthly">₹50,000/mo needed</string>
+    <string name="savings_widget_preview_goal_amount">₹10,00,000 goal</string>
     <string name="savings_reminder_time_cd">Reminder time: %1$s</string>
 
     <!-- Multiple goals and fixed-amount targets -->
@@ -680,9 +784,9 @@
     <string name="savings_goal_tab_forecast">Forecast</string>
     <string name="savings_goal_tab_what_if">What if</string>
     <string name="savings_goal_tab_history">History</string>
-    <string name="savings_goal_delete">Delete goal</string>
-    <string name="savings_goal_delete_title">Delete this goal?</string>
-    <string name="savings_goal_delete_text">Its settings will be removed. Monthly history is kept.</string>
+    <string name="savings_goal_delete">Remove goal</string>
+    <string name="savings_goal_delete_title">Remove this goal?</string>
+    <string name="savings_goal_delete_text">This removes the goal and its logged contributions.</string>
 
     <!-- Time to goal and safe-to-spend -->
     <string name="savings_time_to_goal">At your current pace, you\'ll reach this goal around %1$s.</string>

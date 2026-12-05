@@ -5,7 +5,8 @@ Your bank already texts you every transaction — Spendly turns those SMS into a
 Key Features:
 - 100% On-Device & Private — All AI processing runs locally, no cloud, no servers, no tracking
 - Zero Setup — Just grant SMS permission, no accounts to create, works instantly
-- Free & Open Source — AGPL v3 licensed, no ads, no hidden costs
+- Ad-free expense tracking and monthly report previews
+- Optional Spendly Plus — Save report filters and export monthly reports as PDFs with a one-time Google Play purchase. Existing Remove Ads purchases include Plus.
 - On-Device AI Assistant — Ask "What did I spend on food?" — powered by Qwen 2.5, runs entirely on your phone
 - 90+ Banks Supported across 18 countries with multi-currency capabilities
 - Smart Analytics — Monthly trends, category breakdowns, spending patterns

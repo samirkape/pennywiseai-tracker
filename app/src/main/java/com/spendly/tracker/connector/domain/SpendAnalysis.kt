@@ -44,6 +44,14 @@ data class SpendAnalysis(
     /** netExpense divided by the number of days in the period. */
     val dailyAverage: BigDecimal,
     val categories: List<CategorySpend>,
+    /** Net spend by spending nature: essential, lifestyle, obligation, investment, unknown. */
+    val natureTotals: List<NatureSpend> = emptyList(),
+    /** Net spend by how easily it could be reduced. */
+    val flexibilityTotals: List<FlexibilitySpend> = emptyList(),
+    /** Net spend by who it was for. */
+    val beneficiaryTotals: List<BeneficiarySpend> = emptyList(),
+    /** Net spend by whether it repeats. Irregular spending is `one_off`. */
+    val recurrenceTotals: List<RecurrenceSpend> = emptyList(),
     val merchants: List<MerchantSpend>,
     /** Compact month view kept for backwards compatibility. */
     val monthlyTrend: List<MonthSpend>,
@@ -112,13 +120,53 @@ data class SpendAnalysis(
             appendLine()
             appendLine(
                 "BY_CATEGORY (category | gross_expense | refunds_received | net_expense | " +
-                    "share_of_net_spending_percent | transactions | essentiality | behaviour)"
+                    "share_of_net_spending_percent | transactions | nature | flexibility | " +
+                    "beneficiary | recurrence | behaviour)"
             )
             categories.forEach {
                 appendLine(
                     "- ${it.category} | ${plain(it.grossExpense)} | ${plain(it.refundsReceived)} | " +
                         "${plain(it.netExpense)} | ${formatPercent(it.shareOfNetSpendingPercent)} | " +
-                        "${it.transactionCount} | ${it.essentiality.label} | ${it.behaviour.label}"
+                        "${it.transactionCount} | ${it.nature.label} | ${it.flexibility.label} | " +
+                        "${it.beneficiary.label} | ${it.recurrence.label} | ${it.behaviour.label}"
+                )
+            }
+        }
+
+        if (natureTotals.isNotEmpty()) {
+            appendLine()
+            appendLine("BY_SPENDING_NATURE (nature | net_expense | transactions)")
+            natureTotals.forEach {
+                appendLine("- ${it.nature.label} | ${plain(it.netExpense)} | ${it.transactionCount}")
+            }
+        }
+
+        if (flexibilityTotals.isNotEmpty()) {
+            appendLine()
+            appendLine("BY_FLEXIBILITY (flexibility | net_expense | transactions)")
+            flexibilityTotals.forEach {
+                appendLine(
+                    "- ${it.flexibility.label} | ${plain(it.netExpense)} | ${it.transactionCount}"
+                )
+            }
+        }
+
+        if (beneficiaryTotals.isNotEmpty()) {
+            appendLine()
+            appendLine("BY_BENEFICIARY (beneficiary | net_expense | transactions)")
+            beneficiaryTotals.forEach {
+                appendLine(
+                    "- ${it.beneficiary.label} | ${plain(it.netExpense)} | ${it.transactionCount}"
+                )
+            }
+        }
+
+        if (recurrenceTotals.isNotEmpty()) {
+            appendLine()
+            appendLine("BY_RECURRENCE (recurrence | net_expense | transactions)")
+            recurrenceTotals.forEach {
+                appendLine(
+                    "- ${it.recurrence.label} | ${plain(it.netExpense)} | ${it.transactionCount}"
                 )
             }
         }
@@ -281,7 +329,13 @@ data class SpendAnalysis(
             appendLine("recurring_expense_total: ${plain(health.recurringExpenseTotal)}")
             health.savingsRatePercent?.let { appendLine("savings_rate_percent: $it") }
             health.essentialRatioPercent?.let { appendLine("essential_spending_ratio_percent: $it") }
+            health.lifestyleRatioPercent?.let { appendLine("lifestyle_spending_ratio_percent: $it") }
+            health.obligationRatioPercent?.let { appendLine("obligation_spending_ratio_percent: $it") }
+            health.nonDiscretionaryRatioPercent?.let {
+                appendLine("non_discretionary_spending_ratio_percent: $it")
+            }
             health.discretionaryRatioPercent?.let { appendLine("discretionary_spending_ratio_percent: $it") }
+            health.irregularSpendPercent?.let { appendLine("one_off_spending_ratio_percent: $it") }
             health.fixedRatioPercent?.let { appendLine("fixed_expense_ratio_percent: $it") }
             health.investmentRatePercent?.let { appendLine("investment_rate_percent: $it") }
             health.lastMonthChangePercent?.let {
@@ -309,6 +363,7 @@ data class SpendAnalysis(
         appendLine("uncategorized_transactions: ${dataQuality.uncategorizedTransactions}")
         appendLine("unmatched_refunds: ${dataQuality.unmatchedRefundCount} (${plain(dataQuality.unmatchedRefundAmount)})")
         appendLine("transactions_with_unknown_payment_method: ${dataQuality.unknownPaymentMethodCount}")
+        appendLine("transactions_with_unknown_spending_nature: ${dataQuality.unknownSpendingNatureCount}")
         appendLine("transactions_missing_merchant: ${dataQuality.missingMerchantCount}")
         if (dataQuality.reversalTransactions > 0) {
             appendLine("reversal_transactions: ${dataQuality.reversalTransactions} (${plain(dataQuality.reversalAmount)})")
@@ -342,8 +397,43 @@ data class CategorySpend(
     val netExpense: BigDecimal,
     val shareOfNetSpendingPercent: Double,
     val transactionCount: Int,
-    val essentiality: Essentiality,
+    /** The most common nature among the rows in this category. */
+    val nature: SpendingNature,
+    /** The most common flexibility among the rows in this category. */
+    val flexibility: SpendingFlexibility,
+    /** The most common beneficiary among the rows in this category. */
+    val beneficiary: Beneficiary,
+    /** Whether the category's rows are mostly recurring or one-off. */
+    val recurrence: Recurrence,
     val behaviour: ExpenseBehaviour
+)
+
+/** Net spending of one spending nature. */
+data class NatureSpend(
+    val nature: SpendingNature,
+    val netExpense: BigDecimal,
+    val transactionCount: Int
+)
+
+/** Net spending by how easily it could be reduced. */
+data class FlexibilitySpend(
+    val flexibility: SpendingFlexibility,
+    val netExpense: BigDecimal,
+    val transactionCount: Int
+)
+
+/** Net spending by who it was for. */
+data class BeneficiarySpend(
+    val beneficiary: Beneficiary,
+    val netExpense: BigDecimal,
+    val transactionCount: Int
+)
+
+/** Net spending by whether it repeats. */
+data class RecurrenceSpend(
+    val recurrence: Recurrence,
+    val netExpense: BigDecimal,
+    val transactionCount: Int
 )
 
 data class MerchantSpend(

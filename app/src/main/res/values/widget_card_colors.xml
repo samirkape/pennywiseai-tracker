@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_card_surface">#F2EFF6</color>
+    <color name="widget_card_text">#24212A</color>
+    <color name="widget_card_secondary">#514B5C</color>
+    <color name="widget_budget_divider">#DED8E5</color>
+    <color name="widget_budget_accent">#525C17</color>
+    <color name="widget_budget_tile">#E7ECBF</color>
+    <color name="widget_savings_accent">#69489C</color>
+    <color name="widget_savings_track">#E4D9F3</color>
+</resources>

@@ -21,8 +21,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.EmojiEvents
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -35,148 +33,23 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import com.spendly.tracker.data.database.entity.GoalEntity
-import com.spendly.tracker.data.database.entity.SubscriptionEntity
 import com.spendly.tracker.ui.components.cards.SpendlyCardV2
 import com.spendly.tracker.ui.theme.Spacing
 import com.spendly.tracker.ui.theme.cardBorder
-import com.spendly.tracker.ui.theme.spendAmber
-import com.spendly.tracker.ui.theme.spendAmberBg
 import com.spendly.tracker.ui.theme.spendGreen
-import com.spendly.tracker.ui.theme.textMuted
 import com.spendly.tracker.utils.CurrencyFormatter
 import java.math.BigDecimal
-import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlin.math.absoluteValue
 
 @Composable
-fun HomeSubscriptionsGoalRow(
-    activeSubscriptionCount: Int,
-    totalSubscriptionAmount: BigDecimal,
-    upcomingSubscriptions: List<SubscriptionEntity>,
-    currency: String,
-    activeGoals: List<GoalEntity>,
-    onNavigateToSubscriptions: () -> Unit,
-    onNavigateToGoals: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    // Note: IntrinsicSize.Max cannot be used here because GoalsPagerCard contains
-    // HorizontalPager (SubcomposeLayout) which doesn't support intrinsic measurement.
-    // Instead, both cards use defaultMinSize to stay visually consistent.
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        SubscriptionsMiniCard(
-            activeCount = activeSubscriptionCount,
-            totalAmount = totalSubscriptionAmount,
-            currency = currency,
-            upcoming = upcomingSubscriptions,
-            onClick = onNavigateToSubscriptions,
-            modifier = Modifier.weight(1f)
-        )
-        GoalsPagerCard(
-            goals = activeGoals,
-            currency = currency,
-            onClick = onNavigateToGoals,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-// ── Subscriptions tile ────────────────────────────────────────────────────────
-
-@Composable
-private fun SubscriptionsMiniCard(
-    activeCount: Int,
-    totalAmount: BigDecimal,
-    currency: String,
-    upcoming: List<SubscriptionEntity>,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val today    = LocalDate.now()
-    val tomorrow = today.plusDays(1)
-
-    SpendlyCardV2(
-        modifier = modifier.defaultMinSize(minHeight = 220.dp),
-        onClick = onClick,
-        contentPadding = Spacing.md
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-            modifier = Modifier.padding(bottom = 10.dp)
-        ) {
-            Icon(Icons.Outlined.Refresh, contentDescription = null,
-                tint = MaterialTheme.colorScheme.spendAmber, modifier = Modifier.size(15.dp))
-            Text("SUBSCRIPTIONS", style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.spendAmber, letterSpacing = 0.66.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-
-        Text(CurrencyFormatter.formatCurrency(totalAmount, currency),
-            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface)
-        Text("$activeCount active · monthly", style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.textMuted,
-            modifier = Modifier.padding(top = Spacing.xs, bottom = 10.dp))
-
-        if (upcoming.isNotEmpty()) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.cardBorder,
-                thickness = 0.5.dp, modifier = Modifier.padding(bottom = 10.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                upcoming.forEach { sub -> SubscriptionRenewalRow(sub, today, tomorrow) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SubscriptionRenewalRow(
-    sub: SubscriptionEntity,
-    today: LocalDate,
-    tomorrow: LocalDate
-) {
-    val isToday    = sub.nextPaymentDate == today
-    val isTomorrow = sub.nextPaymentDate == tomorrow
-    val dateFmt    = DateTimeFormatter.ofPattern("MMM d")
-
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(sub.merchantName, style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f),
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        when {
-            isToday -> Box(
-                modifier = Modifier
-                    .background(MaterialTheme.colorScheme.spendAmberBg, CircleShape)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text("Today", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.spendAmber)
-            }
-            isTomorrow -> Text("Tomorrow", style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.textMuted)
-            sub.nextPaymentDate != null -> Text(sub.nextPaymentDate.format(dateFmt),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.textMuted)
-        }
-    }
-}
-
-// ── Goals pager tile ──────────────────────────────────────────────────────────
-
-@Composable
-private fun GoalsPagerCard(
+internal fun GoalsPagerCard(
     goals: List<GoalEntity>,
     currency: String,
     onClick: () -> Unit,
@@ -201,7 +74,7 @@ private fun GoalsPagerCard(
             }
             Text("Set a savings goal\nto get started",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.textMuted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(top = Spacing.md))
         } else {
@@ -306,7 +179,7 @@ private fun GoalDonutContent(
     Text(
         text = "of ${CurrencyFormatter.formatCurrency(goal.targetAmount, currency)} · ${goal.targetDate.format(dateFmt)}",
         style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.textMuted, textAlign = TextAlign.Center,
+        color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 

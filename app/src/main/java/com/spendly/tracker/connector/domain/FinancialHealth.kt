@@ -26,8 +26,16 @@ data class FinancialHealth(
     val savingsRatePercent: Double?,
     /** Essential net spending / total net spending * 100. */
     val essentialRatioPercent: Double?,
+    /** Lifestyle net spending / total net spending * 100. */
+    val lifestyleRatioPercent: Double?,
+    /** Financial obligation net spending / total net spending * 100. */
+    val obligationRatioPercent: Double?,
+    /** Non-discretionary net spending / total net spending * 100. */
+    val nonDiscretionaryRatioPercent: Double?,
     /** Discretionary net spending / total net spending * 100. */
     val discretionaryRatioPercent: Double?,
+    /** One-off net spending / total net spending * 100. */
+    val irregularSpendPercent: Double?,
     /** Fixed behaviour net spending / total net spending * 100. */
     val fixedRatioPercent: Double?,
     /** Investments / totalIncome * 100. */

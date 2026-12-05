@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="subscription_review_title">Review suggestions</string>
+    <plurals name="subscription_review_count">
+        <item quantity="one">%d possible subscription</item>
+        <item quantity="other">%d possible subscriptions</item>
+    </plurals>
+    <string name="subscription_review_payment_evidence">Paid on %1$s. We found similar charges in the previous two months.</string>
+    <string name="subscription_review_mandate_evidence">A bank message mentions a payment mandate for this merchant.</string>
+    <string name="subscription_review_skip">Skip</string>
+    <string name="subscription_review_ignore">Ignore forever</string>
+    <string name="subscription_review_added">Subscription added</string>
+    <string name="subscription_review_unavailable">This suggestion is no longer available. Review the latest match.</string>
+    <string name="subscription_review_error">Couldn’t save your choice. Try again.</string>
+</resources>

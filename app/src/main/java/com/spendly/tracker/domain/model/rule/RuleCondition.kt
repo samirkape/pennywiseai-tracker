@@ -11,7 +11,7 @@ data class RuleCondition(
 ) {
     fun validate(): Boolean {
         return value.isNotBlank() && when (field) {
-            TransactionField.AMOUNT -> {
+            TransactionField.AMOUNT, TransactionField.BALANCE_AFTER -> {
                 when (operator) {
                     ConditionOperator.LESS_THAN,
                     ConditionOperator.GREATER_THAN,
@@ -61,7 +61,14 @@ enum class TransactionField {
     TRANSACTION_DAY_OF_MONTH,// 01-31
     TRANSACTION_DATE,        // yyyy-MM-dd
     SEARCHABLE_TEXT,         // SMS + merchant + description (rule evaluation only)
-    TAGS                     // Comma-separated tags on the transaction
+    TAGS,                    // Comma-separated tags on the transaction
+    SMS_SENDER,
+    CURRENCY,
+    ACCOUNT_LAST4,
+    FROM_ACCOUNT_LAST4,
+    TO_ACCOUNT_LAST4,
+    REFERENCE,
+    BALANCE_AFTER,
 }
 
 @Serializable
@@ -70,6 +77,7 @@ enum class ConditionOperator {
     NOT_EQUALS,
     CONTAINS,
     NOT_CONTAINS,
+    CONTAINS_ALL_WORDS,
     STARTS_WITH,
     ENDS_WITH,
     LESS_THAN,

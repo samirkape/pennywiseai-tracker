@@ -2,15 +2,20 @@ package com.spendly.tracker.data.manager
 
 import android.content.Context
 import android.util.Log
+import androidx.room.withTransaction
+import com.spendly.tracker.BuildConfig
 import com.spendly.parser.core.ParsedTransaction
 import com.spendly.parser.core.bank.BankParserFactory
 import com.spendly.tracker.data.database.entity.AccountBalanceEntity
+import com.spendly.tracker.data.database.SpendlyDatabase
+import com.spendly.tracker.data.database.entity.BankNotificationEntity
 import com.spendly.tracker.data.database.entity.CardType
 import com.spendly.tracker.data.database.entity.TransactionEntity
 import com.spendly.tracker.data.database.entity.TransactionType
 import com.spendly.tracker.data.mapper.toEntity
 import com.spendly.tracker.data.mapper.toEntityType
 import com.spendly.tracker.data.repository.AccountBalanceRepository
+import com.spendly.tracker.data.repository.BankNotificationRepository
 import com.spendly.tracker.data.repository.CardRepository
 import com.spendly.tracker.data.repository.MerchantAliasRepository
 import com.spendly.tracker.data.repository.MerchantMappingRepository
@@ -21,11 +26,15 @@ import com.spendly.tracker.domain.service.RuleEngine
 import com.spendly.tracker.domain.service.QuickKeywordRuleMatcher
 import com.spendly.tracker.domain.service.SelfTransferDetector
 import com.spendly.tracker.domain.usecase.CreditCardPaymentLinker
+import com.spendly.tracker.receiver.UpiNotificationParser
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -36,6 +45,8 @@ import javax.inject.Singleton
 @Singleton
 class SmsTransactionProcessor @Inject constructor(
     @ApplicationContext private val appContext: Context,
+    private val database: SpendlyDatabase,
+    private val bankNotificationRepository: BankNotificationRepository,
     private val transactionRepository: TransactionRepository,
     private val accountBalanceRepository: AccountBalanceRepository,
     private val cardRepository: CardRepository,
@@ -51,6 +62,11 @@ class SmsTransactionProcessor @Inject constructor(
     companion object {
         private const val TAG = "SmsTransactionProcessor"
     }
+
+    private val ingestionMutex = Mutex()
+
+    internal suspend fun <T> withIngestionLock(save: suspend () -> T): T =
+        ingestionMutex.withLock { save() }
 
     /**
      * Result of processing an SMS message
@@ -111,6 +127,88 @@ class SmsTransactionProcessor @Inject constructor(
     suspend fun saveParsedTransaction(
         parsedTransaction: ParsedTransaction,
         smsBody: String
+    ): ProcessingResult = withIngestionLock { saveTransaction(parsedTransaction, smsBody) }
+
+    internal suspend fun processUpiNotification(notification: BankNotificationEntity): Boolean = withIngestionLock {
+        val timestamp = notification.postedAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val parsed = UpiNotificationParser.parse(notification.messageBody, notification.senderAlias, timestamp)
+        if (parsed == null) {
+            bankNotificationRepository.markProcessed(notification.id, null)
+            return@withIngestionLock true
+        }
+        val entity = parsed.toEntity()
+        val matched = database.withTransaction {
+            val recorded = transactionRepository.getTransactionByHash(entity.transactionHash)
+            if (recorded != null) {
+                bankNotificationRepository.markProcessed(notification.id, recorded.id)
+                return@withTransaction true
+            }
+            val sms = findUpiCounterpart(entity, transactionRepository.getUpiMatchCandidates(entity))
+                ?: return@withTransaction false
+            if (entity.reference == null || sms.reference == null) {
+                if (bankNotificationRepository.hasLinkedUpiNotification(sms.id)) return@withTransaction false
+                val otherCandidates = bankNotificationRepository.getUnprocessed()
+                    .filter {
+                        it.id != notification.id && UpiNotificationParser.supports(it.senderAlias) &&
+                            it.postedAt >= sms.dateTime.minusMinutes(UPI_SMS_MATCH_MINUTES) &&
+                            it.postedAt <= sms.dateTime.plusMinutes(2)
+                    }
+                    .mapNotNull { other ->
+                        val postedAt = other.postedAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                        UpiNotificationParser.parse(other.messageBody, other.senderAlias, postedAt)?.toEntity()
+                    }
+                if (findUpiCounterpart(sms, listOf(entity) + otherCandidates) != entity) return@withTransaction false
+            }
+
+            if (!sms.isDeleted) {
+                val name = merchantAliasRepository.resolveDisplayNameForIngest(entity.merchantName)
+                transactionRepository.updateTransaction(
+                    sms.copy(
+                        merchantName = if (sms.merchantManuallyEdited) sms.merchantName else name,
+                        reference = sms.reference ?: entity.reference,
+                        updatedAt = LocalDateTime.now()
+                    )
+                )
+            }
+            bankNotificationRepository.markProcessed(notification.id, sms.id)
+            if (BuildConfig.DEBUG) Log.d(TAG, "${notification.senderAlias} notification matched to bank SMS")
+            true
+        }
+        if (matched) return@withIngestionLock true
+
+        val result = saveTransaction(parsed, notification.messageBody)
+        if (result.success || result.reason?.startsWith("Blocked by rule:") == true) {
+            bankNotificationRepository.markProcessed(notification.id, result.transactionId)
+            if (BuildConfig.DEBUG && result.success) {
+                Log.d(TAG, "${notification.senderAlias} transaction saved from notification fallback")
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    // The SMS receiver, SMS scan, and notification worker share the ingestion lock.
+    internal suspend fun reconcileBankSms(parsed: ParsedTransaction, entity: TransactionEntity): ProcessingResult? {
+        if (entity.isUpiNotification || !entity.couldBeUpiSms()) return null
+        return database.withTransaction {
+            val notification = findUpiCounterpart(entity, transactionRepository.getUpiMatchCandidates(entity))
+                ?: return@withTransaction null
+            if (notification.isDeleted) {
+                return@withTransaction ProcessingResult(false, reason = "Transaction was previously deleted")
+            }
+            val merged = notification.withUpiSources(entity)
+                .copy(updatedAt = LocalDateTime.now())
+            transactionRepository.updateTransaction(merged)
+            processBalanceUpdate(parsed, merged.copy(dateTime = entity.dateTime), merged.id)
+            if (BuildConfig.DEBUG) Log.d(TAG, "${notification.smsSender} fallback enriched by bank SMS")
+            ProcessingResult(true, transactionId = merged.id)
+        }
+    }
+
+    private suspend fun saveTransaction(
+        parsedTransaction: ParsedTransaction,
+        smsBody: String
     ): ProcessingResult {
         return try {
             // Convert to entity
@@ -127,6 +225,8 @@ class SmsTransactionProcessor @Inject constructor(
                 Log.d(TAG, "Transaction already exists: ${entity.transactionHash}")
                 return ProcessingResult(false, reason = "Duplicate transaction")
             }
+
+            reconcileBankSms(parsedTransaction, entity)?.let { return it }
 
             // Resolve merchant alias then apply category mapping for future SMS
             val resolvedMerchant = merchantAliasRepository.resolveDisplayNameForIngest(entity.merchantName)
@@ -187,10 +287,7 @@ class SmsTransactionProcessor @Inject constructor(
             }
 
             // Check if this transaction matches an active subscription
-            val matchedSubscription = subscriptionRepository.matchTransactionToSubscription(
-                entityWithRules.merchantName,
-                entityWithRules.amount
-            )
+            val matchedSubscription = subscriptionRepository.matchTransactionToSubscription(entityWithRules)
 
             val finalEntity = if (matchedSubscription != null) {
                 Log.d(TAG, "Transaction matched to active subscription: ${matchedSubscription.merchantName}")
@@ -243,8 +340,10 @@ class SmsTransactionProcessor @Inject constructor(
                     Log.w(TAG, "Refund linker failed: ${e.message}")
                 }
 
-                // Trigger widget refresh for recent transactions
-                com.spendly.tracker.widget.RecentTransactionsWidgetUpdateWorker.enqueueOneShot(appContext)
+                subscriptionRepository.considerSubscriptionCharge(finalEntity.copy(id = rowId))
+
+                // Trigger widget refresh for transaction-derived widgets after the save.
+                com.spendly.tracker.widget.WidgetRefresher.refreshTransactionWidgets(appContext)
 
                 // Re-evaluate budget buckets and alert if this transaction breached one
                 com.spendly.tracker.worker.BudgetBreachCheckWorker.enqueueOneShot(
@@ -256,13 +355,14 @@ class SmsTransactionProcessor @Inject constructor(
 
                 // Re-evaluate savings pace/milestones after the new transaction lands.
                 com.spendly.tracker.worker.SavingsPaceCheckWorker.enqueueOneShot(appContext)
-                com.spendly.tracker.widget.SavingsWidgetUpdateWorker.enqueueOneShot(appContext)
 
                 return ProcessingResult(true, transactionId = rowId)
             } else {
                 Log.d(TAG, "Transaction already exists (duplicate): ${entity.transactionHash}")
                 return ProcessingResult(false, reason = "Duplicate transaction")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error saving transaction: ${e.message}")
             return ProcessingResult(false, reason = e.message)

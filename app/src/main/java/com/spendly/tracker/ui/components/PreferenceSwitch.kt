@@ -96,7 +96,9 @@ fun GroupedListItem(
     padding: PaddingValues = listItemPadding,
     onClick: (() -> Unit)? = null,
     listColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    selectedListColor: Color = MaterialTheme.colorScheme.primaryContainer
+    selectedListColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    onClickLabel: String? = null
 ) {
     Box(
         modifier = modifier
@@ -113,10 +115,10 @@ fun GroupedListItem(
             )
             .then(
                 if (onClick != null) {
-                    Modifier.combinedClickable(onClick = onClick)
+                    Modifier.combinedClickable(onClickLabel = onClickLabel, onClick = onClick)
                 } else Modifier
             )
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(contentPadding)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

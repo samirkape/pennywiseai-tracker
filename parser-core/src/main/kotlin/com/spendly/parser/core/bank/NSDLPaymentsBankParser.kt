@@ -60,7 +60,9 @@ class NSDLPaymentsBankParser : BaseIndianBankParser() {
         )
         linkedPattern.find(message)?.let { match ->
             var name = match.groupValues[1].trim()
-            if (name.contains("@")) name = name.substringBefore("@")
+            if (name.contains("@")) {
+                name = name.split(Regex("""\s+""")).last { it.contains("@") }.substringBefore("@")
+            }
             name = name.trimEnd('.', ',', ';')
             val merchant = cleanMerchantName(name)
             if (isValidMerchantName(merchant)) {

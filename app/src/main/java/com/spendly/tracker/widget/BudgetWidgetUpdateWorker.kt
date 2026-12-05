@@ -1,7 +1,6 @@
 package com.spendly.tracker.widget
 
 import android.content.Context
-import androidx.glance.appwidget.updateAll
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -78,16 +77,19 @@ class BudgetWidgetUpdateWorker @AssistedInject constructor(
             val today = java.time.LocalDate.now()
             val yearMonth = java.time.YearMonth.from(today)
             val (financialStart, financialEnd) = if (useFinancialMonth) {
-                DateRangeUtils.calculateBudgetPeriodRange(
-                    today,
-                    monthStartDay,
-                    useFixedEnd,
-                    budgetPeriodEndDay,
-                    overrides,
-                    adjustment
+                DateRangeUtils.budgetPeriodRangeForOffset(
+                    today, 0, monthStartDay, useFixedEnd, budgetPeriodEndDay, overrides, adjustment
                 )
             } else {
                 yearMonth.atDay(1) to yearMonth.atEndOfMonth()
+            }
+            val resetDate = if (useFinancialMonth && useFixedEnd) {
+                // A fixed end can leave a gap before the next cycle's start.
+                DateRangeUtils.budgetPeriodRangeForOffset(
+                    today, -1, monthStartDay, useFixedEnd, budgetPeriodEndDay, overrides, adjustment
+                ).first
+            } else {
+                financialEnd.plusDays(1)
             }
             val prevEnd = financialStart.minusDays(1)
             val (prevFinancialStart, prevFinancialEnd) = if (useFinancialMonth) {
@@ -133,32 +135,57 @@ class BudgetWidgetUpdateWorker @AssistedInject constructor(
                         }
                     }
                 }
+                val totalAllExpenses = categoryAmounts.values.fold(java.math.BigDecimal.ZERO) { acc, amount -> acc + amount }
 
                 val groupSpendingList = raw.budgetsWithCategories.map { group ->
-                    val catSpending = group.categories.map { cat ->
-                        val actual = categoryAmounts[cat.categoryName] ?: java.math.BigDecimal.ZERO
-                        val convertedBudget = currencyConversionService.convertAmount(cat.budgetAmount, baseCurrency, displayCurrency)
-                        BudgetCategorySpending(cat.categoryName, convertedBudget, actual, 0f, java.math.BigDecimal.ZERO)
+                    val isTrackingAll = group.categories.isEmpty()
+                    val catSpending = if (isTrackingAll) {
+                        emptyList()
+                    } else {
+                        group.categories.map { cat ->
+                            val actual = categoryAmounts[cat.categoryName] ?: java.math.BigDecimal.ZERO
+                            val convertedBudget = currencyConversionService.convertAmount(
+                                cat.budgetAmount, baseCurrency, displayCurrency
+                            )
+                            BudgetCategorySpending(cat.categoryName, convertedBudget, actual, 0f, java.math.BigDecimal.ZERO)
+                        }
                     }
-                    val totalBudget = catSpending.fold(java.math.BigDecimal.ZERO) { acc, c -> acc + c.budgetAmount }
-                    val totalActual = catSpending.fold(java.math.BigDecimal.ZERO) { acc, c -> acc + c.actualAmount }
-                    BudgetGroupSpending(group, catSpending, totalBudget, totalActual, totalBudget - totalActual, 0f, java.math.BigDecimal.ZERO, raw.daysRemaining, raw.daysElapsed)
+                    val totalBudget = if (isTrackingAll) {
+                        currencyConversionService.convertAmount(
+                            group.budget.limitAmount, baseCurrency, displayCurrency
+                        )
+                    } else {
+                        catSpending.fold(java.math.BigDecimal.ZERO) { acc, c -> acc + c.budgetAmount }
+                    }
+                    val totalActual = if (isTrackingAll) {
+                        totalAllExpenses
+                    } else {
+                        catSpending.fold(java.math.BigDecimal.ZERO) { acc, c -> acc + c.actualAmount }
+                    }
+                    val remaining = totalBudget - totalActual
+                    val pctUsed = if (totalBudget > java.math.BigDecimal.ZERO) {
+                        (totalActual.toFloat() / totalBudget.toFloat() * 100f).coerceAtLeast(0f)
+                    } else 0f
+                    val dailyAllowance = if (raw.daysRemaining > 0 && remaining > java.math.BigDecimal.ZERO) {
+                        remaining.divide(java.math.BigDecimal(raw.daysRemaining), 0, java.math.RoundingMode.HALF_UP)
+                    } else java.math.BigDecimal.ZERO
+                    BudgetGroupSpending(
+                        group = group,
+                        categorySpending = catSpending,
+                        totalBudget = totalBudget,
+                        totalActual = totalActual,
+                        remaining = remaining,
+                        percentageUsed = pctUsed,
+                        dailyAllowance = dailyAllowance,
+                        daysRemaining = raw.daysRemaining,
+                        daysElapsed = raw.daysElapsed,
+                        isTrackingAllExpenses = isTrackingAll
+                    )
                 }
 
                 val limitGroups = groupSpendingList.filter { it.group.budget.groupType == BudgetGroupType.LIMIT }
                 val totalLimitBudget = limitGroups.fold(java.math.BigDecimal.ZERO) { acc, g -> acc + g.totalBudget }
                 val totalLimitSpent = limitGroups.fold(java.math.BigDecimal.ZERO) { acc, g -> acc + g.totalActual }
-                val limitRemaining = totalLimitBudget - totalLimitSpent
-                val pctUsed = if (totalLimitBudget > java.math.BigDecimal.ZERO) {
-                    (totalLimitSpent.toFloat() / totalLimitBudget.toFloat() * 100f).coerceAtLeast(0f)
-                } else 0f
-                val dailyAllowance = if (raw.daysRemaining > 0 && limitRemaining > java.math.BigDecimal.ZERO) {
-                    limitRemaining.divide(java.math.BigDecimal(raw.daysRemaining), 0, java.math.RoundingMode.HALF_UP)
-                } else java.math.BigDecimal.ZERO
-                val netSavings = totalIncome - totalLimitSpent
-                val savingsRate = if (totalIncome > java.math.BigDecimal.ZERO) {
-                    (netSavings.toFloat() / totalIncome.toFloat() * 100f)
-                } else 0f
 
                 // Calculate previous month savings for delta
                 val limitCategoryNames = raw.budgetsWithCategories
@@ -196,18 +223,14 @@ class BudgetWidgetUpdateWorker @AssistedInject constructor(
                     }
 
                 val prevSavings = prevIncome - prevLimitSpent
-                val savingsDelta = netSavings - prevSavings
 
-                BudgetWidgetData(
-                    totalSpent = totalLimitSpent,
-                    totalLimit = totalLimitBudget,
-                    remaining = limitRemaining,
-                    percentageUsed = pctUsed,
-                    dailyAllowance = dailyAllowance,
+                widgetBudgetFigures(
+                    groups = groupSpendingList,
                     totalIncome = totalIncome,
-                    netSavings = netSavings,
-                    savingsRate = savingsRate,
-                    savingsDelta = savingsDelta,
+                    pageLimitBudget = totalLimitBudget,
+                    pageLimitSpent = totalLimitSpent,
+                    pageDaysRemaining = raw.daysRemaining,
+                    prevSavings = prevSavings,
                     currency = currency
                 )
             } else {
@@ -219,29 +242,19 @@ class BudgetWidgetUpdateWorker @AssistedInject constructor(
                     prevFinancialStart, prevFinancialEnd, currency
                 ).first()
 
-                val savingsDelta = spending.netSavings - prevSpending.netSavings
-
-                val limitRemaining = spending.totalLimitBudget - spending.totalLimitSpent
-                val pctUsed = if (spending.totalLimitBudget > java.math.BigDecimal.ZERO) {
-                    (spending.totalLimitSpent.toFloat() / spending.totalLimitBudget.toFloat() * 100f).coerceAtLeast(0f)
-                } else 0f
-
-                BudgetWidgetData(
-                    totalSpent = spending.totalLimitSpent,
-                    totalLimit = spending.totalLimitBudget,
-                    remaining = limitRemaining,
-                    percentageUsed = pctUsed,
-                    dailyAllowance = spending.dailyAllowance,
+                widgetBudgetFigures(
+                    groups = spending.groups,
                     totalIncome = spending.totalIncome,
-                    netSavings = spending.netSavings,
-                    savingsRate = spending.savingsRate,
-                    savingsDelta = savingsDelta,
+                    pageLimitBudget = spending.totalLimitBudget,
+                    pageLimitSpent = spending.totalLimitSpent,
+                    pageDaysRemaining = spending.daysRemaining,
+                    prevSavings = prevSpending.netSavings,
                     currency = currency
                 )
             }
 
-            BudgetWidgetDataStore.update(applicationContext, summary)
-            BudgetWidget().updateAll(applicationContext)
+            BudgetWidgetDataStore.update(applicationContext, summary.copy(resetDate = resetDate))
+            BudgetWidgetReceiver().updateBoundWidgets(applicationContext)
 
             Result.success()
         } catch (e: Exception) {

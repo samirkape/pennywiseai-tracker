@@ -388,6 +388,11 @@ class FederalBankParser : BaseIndianBankParser() {
             }
         }
 
+        // Priority 4b: "via UPI to abcdefg@okaxis. Ref …" — the payee is the VPA, not
+        // the "from a/c X9999" (the user's own account) a later fallback would pick.
+        Regex("""\bvia\s+UPI\s+to\s+(\S+@\S*?)\.?\s+Ref\b""", RegexOption.IGNORE_CASE)
+            .find(message)?.let { return parseUPIMerchant(it.groupValues[1]) }
+
         // Priority 5: "to <merchant name>" (general)
         val toPattern = Regex(
             """to\s+([^.\n]+?)(?:\.\s*Ref|Ref\s+No|$)""",
@@ -488,7 +493,8 @@ class FederalBankParser : BaseIndianBankParser() {
             // Telecom
             cleanVPA.contains("jio") -> "Jio"
             cleanVPA.contains("airtel") -> "Airtel"
-            cleanVPA.contains("vodafone") || cleanVPA.contains("vi") -> "Vi"
+            // "vi" only as a whole segment, so "sample.services" isn't read as Vi
+            cleanVPA.contains("vodafone") || "vi" in cleanVPA.split('.', '-', '_') -> "Vi"
             cleanVPA.contains("bsnl") -> "BSNL"
 
             // Travel

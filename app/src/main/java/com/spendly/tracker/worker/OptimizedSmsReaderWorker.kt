@@ -16,6 +16,7 @@ import com.spendly.tracker.data.database.entity.CardType
 import com.spendly.tracker.data.database.entity.TransactionEntity
 import com.spendly.tracker.data.database.entity.TransactionType
 import com.spendly.tracker.data.database.entity.UnrecognizedSmsEntity
+import com.spendly.tracker.data.manager.SmsTransactionProcessor
 import com.spendly.tracker.data.mapper.toEntity
 import com.spendly.tracker.data.mapper.toEntityType
 import com.spendly.tracker.data.preferences.UserPreferencesRepository
@@ -59,6 +60,8 @@ class OptimizedSmsReaderWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted workerParams: WorkerParameters,
     private val transactionRepository: TransactionRepository,
+    private val smsTransactionProcessor: SmsTransactionProcessor,
+    private val bankNotificationRepository: BankNotificationRepository,
     private val subscriptionRepository: SubscriptionRepository,
     private val accountBalanceRepository: AccountBalanceRepository,
     private val cardRepository: CardRepository,
@@ -434,8 +437,7 @@ class OptimizedSmsReaderWorker @AssistedInject constructor(
 
             if (unrecognizedBatch.isNotEmpty()) flushUnrecognizedBatch(unrecognizedBatch)
             if (widgetNeedsUpdate) {
-                com.spendly.tracker.widget.RecentTransactionsWidgetUpdateWorker.enqueueOneShot(applicationContext)
-                com.spendly.tracker.widget.SavingsWidgetUpdateWorker.enqueueOneShot(applicationContext)
+                com.spendly.tracker.widget.WidgetRefresher.refreshTransactionWidgets(applicationContext)
                 InsightsWorker.enqueueOneShot(applicationContext)
             }
         }
@@ -504,7 +506,9 @@ class OptimizedSmsReaderWorker @AssistedInject constructor(
             if (!parser.isUPIMandateNotification(sms.body) || !isRecent) null
             else parser.parseUPIMandateSubscription(sms.body)?.let { info ->
                 ParseResult.SpecialNotification(sms) {
-                    subscriptionRepository.createOrUpdateFromSBIMandate(info, parser.getBankName(), sms.body)
+                    subscriptionRepository.considerSubscriptionMandate(
+                        info, parser.getBankName(), parser.getCurrency(), sms.timestamp.toLocalDateTime(), sms.body
+                    )
                 }
             }
         }
@@ -513,7 +517,9 @@ class OptimizedSmsReaderWorker @AssistedInject constructor(
             if (!parser.isUPIMandateNotification(sms.body) || !isRecent) null
             else parser.parseUPIMandateSubscription(sms.body)?.let { info ->
                 ParseResult.SpecialNotification(sms) {
-                    subscriptionRepository.createOrUpdateFromMandate(info, parser.getBankName(), sms.body)
+                    subscriptionRepository.considerSubscriptionMandate(
+                        info, parser.getBankName(), parser.getCurrency(), sms.timestamp.toLocalDateTime(), sms.body
+                    )
                 }
             }
         }
@@ -522,13 +528,15 @@ class OptimizedSmsReaderWorker @AssistedInject constructor(
             parser.isMandateCreationNotification(sms.body) ->
                 parser.parseEMandateSubscription(sms.body)?.let { info ->
                     ParseResult.SpecialNotification(sms) {
-                        subscriptionRepository.createOrUpdateFromFederalBankMandate(info, parser.getBankName(), sms.body)
+                        subscriptionRepository.considerSubscriptionMandate(
+                            info, parser.getBankName(), parser.getCurrency(), sms.timestamp.toLocalDateTime(), sms.body
+                        )
                     }
                 }
             else ->
                 parser.parseFutureDebit(sms.body)?.let { info ->
                     // Process if the SMS is recent, OR if the payment date is still in the future
-                    // (a mandate from 45 days ago with next-debit next week must still create the subscription).
+                    // (a mandate from 45 days ago with next-debit next week must still be eligible for review).
                     val paymentStillUpcoming = info.nextDeductionDate?.let { dateStr ->
                         try {
                             java.time.LocalDate.parse(
@@ -540,7 +548,9 @@ class OptimizedSmsReaderWorker @AssistedInject constructor(
 
                     if (isRecent || paymentStillUpcoming) {
                         ParseResult.SpecialNotification(sms) {
-                            subscriptionRepository.createOrUpdateFromFederalBankMandate(info, parser.getBankName(), sms.body)
+                            subscriptionRepository.considerSubscriptionMandate(
+                                info, parser.getBankName(), parser.getCurrency(), sms.timestamp.toLocalDateTime(), sms.body
+                            )
                         }
                     } else null
                 }
@@ -564,11 +574,19 @@ class OptimizedSmsReaderWorker @AssistedInject constructor(
             }
             if (parser.isEMandateNotification(sms.body) && isRecent)
                 parser.parseEMandateSubscription(sms.body)?.let { info ->
-                    actions += { subscriptionRepository.createOrUpdateFromEMandate(info, parser.getBankName(), sms.body) }
+                    actions += {
+                        subscriptionRepository.considerSubscriptionMandate(
+                            info, parser.getBankName(), parser.getCurrency(), sms.timestamp.toLocalDateTime(), sms.body
+                        )
+                    }
                 }
             if (parser.isFutureDebitNotification(sms.body) && isRecent)
                 parser.parseFutureDebit(sms.body)?.let { info ->
-                    actions += { subscriptionRepository.createOrUpdateFromEMandate(info, parser.getBankName(), sms.body) }
+                    actions += {
+                        subscriptionRepository.considerSubscriptionMandate(
+                            info, parser.getBankName(), parser.getCurrency(), sms.timestamp.toLocalDateTime(), sms.body
+                        )
+                    }
                 }
             if (actions.isNotEmpty()) ParseResult.SpecialNotification(sms) {
                 actions.forEach { action ->
@@ -583,7 +601,9 @@ class OptimizedSmsReaderWorker @AssistedInject constructor(
             if (!parser.isMandateNotification(sms.body) || !isRecent) null
             else parser.parseMandateSubscription(sms.body)?.let { info ->
                 ParseResult.SpecialNotification(sms) {
-                    subscriptionRepository.createOrUpdateFromIndianBankMandate(info, parser.getBankName(), sms.body)
+                    subscriptionRepository.considerSubscriptionMandate(
+                        info, parser.getBankName(), parser.getCurrency(), sms.timestamp.toLocalDateTime(), sms.body
+                    )
                 }
             }
         }
@@ -608,7 +628,10 @@ class OptimizedSmsReaderWorker @AssistedInject constructor(
 
     // ─── Stage 3b: Regular transactions ──────────────────────────────────────
 
-    private suspend fun saveTransaction(parsed: ParsedTransaction, sms: SmsMessage, stats: ProcessingStats): Boolean {
+    private suspend fun saveTransaction(parsed: ParsedTransaction, sms: SmsMessage, stats: ProcessingStats): Boolean =
+        smsTransactionProcessor.withIngestionLock { saveTransactionLocked(parsed, sms, stats) }
+
+    private suspend fun saveTransactionLocked(parsed: ParsedTransaction, sms: SmsMessage, stats: ProcessingStats): Boolean {
         return try {
             val entity = parsed.toEntity()
 
@@ -623,6 +646,11 @@ class OptimizedSmsReaderWorker @AssistedInject constructor(
             if (existing != null) {
                 if (existing.isDeleted) return false // never resurrect a user-deleted transaction
                 return updateExistingTransaction(existing, entity, stats)
+            }
+
+            smsTransactionProcessor.reconcileBankSms(parsed, entity)?.let { merged ->
+                if (merged.success) stats.updated.incrementAndGet()
+                return merged.success
             }
 
             val aliasSource = merchantAliasCache.firstOrNull {
@@ -649,9 +677,7 @@ class OptimizedSmsReaderWorker @AssistedInject constructor(
 
             val (withRules, ruleApps) = ruleEngine.evaluateRules(mapped, sms.body, activeRules)
 
-            val matchedSub = subscriptionRepository.matchTransactionToSubscription(
-                withRules.merchantName, withRules.amount
-            )
+            val matchedSub = subscriptionRepository.matchTransactionToSubscription(withRules)
             val finalEntity = if (matchedSub != null) {
                 subscriptionRepository.updateNextPaymentDateAfterCharge(
                     matchedSub.id, withRules.dateTime.toLocalDate()
@@ -663,6 +689,7 @@ class OptimizedSmsReaderWorker @AssistedInject constructor(
             if (rowId == -1L) return false
 
             if (ruleApps.isNotEmpty()) ruleRepository.saveRuleApplications(ruleApps)
+            subscriptionRepository.considerSubscriptionCharge(finalEntity.copy(id = rowId))
             processBalanceUpdate(parsed, finalEntity, rowId)
             stats.saved.incrementAndGet()
             true
@@ -705,11 +732,14 @@ class OptimizedSmsReaderWorker @AssistedInject constructor(
             else -> existing.balanceAfter.compareTo(freshlyParsed.balanceAfter) != 0
         }
         val hashChanged = existing.transactionHash != freshlyParsed.transactionHash
+        val reference = freshlyParsed.reference ?: existing.reference?.takeIf {
+            bankNotificationRepository.hasLinkedUpiNotification(existing.id)
+        }
         val changed = amountChanged ||
             balanceChanged ||
             hashChanged ||
             existing.accountNumber != freshlyParsed.accountNumber ||
-            existing.reference != freshlyParsed.reference
+            existing.reference != reference
 
         if (!changed) return false
 
@@ -718,7 +748,7 @@ class OptimizedSmsReaderWorker @AssistedInject constructor(
             amount = if (preserveManuallyEditedAmount) existing.amount else freshlyParsed.amount,
             accountNumber = freshlyParsed.accountNumber,
             balanceAfter = freshlyParsed.balanceAfter,
-            reference = freshlyParsed.reference,
+            reference = reference,
             transactionHash = freshlyParsed.transactionHash,
             updatedAt = LocalDateTime.now(),
         )
@@ -821,6 +851,9 @@ class OptimizedSmsReaderWorker @AssistedInject constructor(
     private suspend fun flushUnrecognizedBatch(batch: ArrayList<SmsMessage>) {
         for (sms in batch) {
             try {
+                // A taught sender's message the user let add itself lives in transactions,
+                // not here: a later full scan must not resurface it as unrecognized.
+                if (transactionRepository.getTransactionBySmsAndSender(sms.body, sms.sender) != null) continue
                 if (!unrecognizedSmsRepository.exists(sms.sender, sms.body)) {
                     unrecognizedSmsRepository.insert(
                         UnrecognizedSmsEntity(

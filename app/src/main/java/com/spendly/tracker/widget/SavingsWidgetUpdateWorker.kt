@@ -1,7 +1,6 @@
 package com.spendly.tracker.widget
 
 import android.content.Context
-import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -66,15 +65,9 @@ class SavingsWidgetUpdateWorker @AssistedInject constructor(
             return Result.success()
         }
         return try {
-            val manager = GlanceAppWidgetManager(applicationContext)
-            val glanceIds = manager.getGlanceIds(SavingsWidget::class.java)
-            if (glanceIds.isEmpty()) return Result.success()
-
-            val widget = SavingsWidget()
             // Widgets that follow the active goal share one snapshot per run.
             val snapshots = mutableMapOf<String?, SavingsGoalSnapshot>()
-            for (glanceId in glanceIds) {
-                val appWidgetId = manager.getAppWidgetId(glanceId)
+            SavingsWidgetReceiver().updateBoundWidgets(applicationContext) { appWidgetId ->
                 val goalId = SavingsWidgetConfigStore.goalId(applicationContext, appWidgetId)
                 val snapshot = snapshots.getOrPut(goalId) {
                     goalLoader.load(goalId = goalId)
@@ -84,7 +77,6 @@ class SavingsWidgetUpdateWorker @AssistedInject constructor(
                     appWidgetId,
                     snapshot.toWidgetData(),
                 )
-                widget.update(applicationContext, glanceId)
             }
             Result.success()
         } catch (e: Exception) {

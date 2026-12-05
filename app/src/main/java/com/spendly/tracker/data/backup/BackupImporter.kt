@@ -16,6 +16,8 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeParseException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -112,7 +114,9 @@ class BackupImporter @Inject constructor(
             "merchant_aliases", "rules", "rule_applications", "exchange_rates",
             "budgets", "budget_categories", "transaction_splits", "bank_notifications",
             "salary_month_overrides", "transaction_receipts", "loans",
-            "transaction_groups", "profiles", "goals", "goal_contributions"
+            "transaction_groups", "profiles", "goals", "goal_contributions",
+            "subscription_suggestions", "prepaid_expenses", "prepaid_allocations",
+            "planned_purchases", "purchase_funding", "purchase_protected_rates"
         )) {
             if (!db.has(key) || db.get(key).isJsonNull) {
                 db.add(key, com.google.gson.JsonArray())
@@ -217,6 +221,15 @@ class BackupImporter @Inject constructor(
             ?.toInstant()
             ?.toEpochMilli()
 
+    private fun backupCreatedTimestampMillis(created: String?): Long? {
+        if (created == null) return null
+        return try {
+            LocalDateTime.parse(created).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        } catch (_: DateTimeParseException) {
+            null
+        }
+    }
+
     // ── REPLACE ALL ───────────────────────────────────────────────────────────
 
     /**
@@ -268,6 +281,24 @@ class BackupImporter @Inject constructor(
             }
             backup.database.subscriptions.forEach { subscription ->
                 database.subscriptionDao().insertSubscription(subscription)
+            }
+            backup.database.subscriptionSuggestions.forEach { suggestion ->
+                database.subscriptionSuggestionDao().save(suggestion)
+            }
+            backup.database.prepaidExpenses.forEach { expense ->
+                database.prepaidExpenseDao().insert(expense)
+            }
+            if (backup.database.prepaidAllocations.isNotEmpty()) {
+                database.prepaidAllocationDao().insertAll(backup.database.prepaidAllocations)
+            }
+            backup.database.plannedPurchases.forEach { purchase ->
+                database.plannedPurchaseDao().savePurchase(purchase)
+            }
+            backup.database.purchaseFunding.forEach { funding ->
+                database.plannedPurchaseDao().saveFunding(funding)
+            }
+            backup.database.purchaseProtectedRates.forEach { rate ->
+                database.plannedPurchaseDao().saveProtectedRate(rate)
             }
             backup.database.merchantMappings.forEach { mapping ->
                 database.merchantMappingDao().insertMapping(mapping)
@@ -323,7 +354,8 @@ class BackupImporter @Inject constructor(
             importedTransactions = importedTransactions,
             importedCategories = importedCategories,
             skippedDuplicates = 0,
-            latestTransactionTimestamp = latestTransactionTimestampMillis(backup.database.transactions)
+            latestTransactionTimestamp = latestTransactionTimestampMillis(backup.database.transactions),
+            backupCreatedTimestamp = backupCreatedTimestampMillis(backup.created)
         )
     }
 
@@ -346,6 +378,12 @@ class BackupImporter @Inject constructor(
         database.cardDao().deleteAllCards()
         database.accountBalanceDao().deleteAllBalances()
         database.subscriptionDao().deleteAllSubscriptions()
+        database.subscriptionSuggestionDao().deleteAll()
+        database.prepaidAllocationDao().deleteAll()
+        database.prepaidExpenseDao().deleteAll()
+        database.plannedPurchaseDao().deleteAllPurchases()
+        database.plannedPurchaseDao().deleteAllFunding()
+        database.plannedPurchaseDao().deleteAllProtectedRates()
         database.merchantMappingDao().deleteAllMappings()
         database.merchantAliasDao().deleteAllAliases()
         database.unrecognizedSmsDao().deleteAll()
@@ -577,7 +615,27 @@ class BackupImporter @Inject constructor(
                 }
 
                 // Goals (merge by name)
-                importGoalsWithMerge(backup.database.goals, backup.database.goalContributions)
+                importGoalsWithMerge(
+                    backup.database.goals,
+                    backup.database.goalContributions,
+                    oldToNewTransactionIdMap,
+                )
+
+                // Recently added user data that older backups never carried.
+                importSubscriptionSuggestionsWithMerge(
+                    backup.database.subscriptionSuggestions,
+                    oldToNewTransactionIdMap,
+                )
+                importPrepaidWithMerge(
+                    backup.database.prepaidExpenses,
+                    backup.database.prepaidAllocations,
+                    oldToNewTransactionIdMap,
+                )
+                importPlannedPurchasesWithMerge(
+                    backup.database.plannedPurchases,
+                    backup.database.purchaseFunding,
+                    backup.database.purchaseProtectedRates,
+                )
 
         }
 
@@ -589,7 +647,8 @@ class BackupImporter @Inject constructor(
             importedTransactions = importedTransactions,
             importedCategories = importedCategories,
             skippedDuplicates = skippedDuplicates,
-            latestTransactionTimestamp = latestTransactionTimestampMillis(backup.database.transactions)
+            latestTransactionTimestamp = latestTransactionTimestampMillis(backup.database.transactions),
+            backupCreatedTimestamp = backupCreatedTimestampMillis(backup.created)
         )
     }
 
@@ -607,10 +666,13 @@ class BackupImporter @Inject constructor(
 
         database.withTransaction {
             // Collect existing state (only if we need it)
-            val existingTransactionHashes = if (f.transactions) {
+            val existingTransactions = if (f.transactions) {
                 database.transactionDao().getAllTransactions().first()
-                    .map { it.transactionHash }.toSet()
-            } else emptySet()
+            } else emptyList()
+            val existingTransactionHashes = existingTransactions
+                .map { it.transactionHash }.toSet()
+            val existingHashToIdMap = existingTransactions
+                .associateBy({ it.transactionHash }, { it.id })
             val softDeletedHashes = if (f.transactions) {
                 database.transactionDao().getSoftDeletedHashes().toSet()
             } else emptySet()
@@ -652,7 +714,11 @@ class BackupImporter @Inject constructor(
             if (f.transactions) {
                 backup.database.transactions.forEach { transaction ->
                     val hash = transaction.transactionHash
+                    val localId = existingHashToIdMap[hash]
                     if (softDeletedHashes.contains(hash)) {
+                        if (transaction.id != 0L && localId != null) {
+                            oldToNewTransactionIdMap[transaction.id] = localId
+                        }
                         skippedDuplicates++
                         return@forEach
                     }
@@ -671,6 +737,9 @@ class BackupImporter @Inject constructor(
                         }
                         importedTransactions++
                     } else {
+                        if (transaction.id != 0L && localId != null) {
+                            oldToNewTransactionIdMap[transaction.id] = localId
+                        }
                         skippedDuplicates++
                     }
                 }
@@ -752,7 +821,31 @@ class BackupImporter @Inject constructor(
 
             // Goals (conditionally imported via merge)
             if (f.goals) {
-                importGoalsWithMerge(backup.database.goals, backup.database.goalContributions)
+                importGoalsWithMerge(
+                    backup.database.goals,
+                    backup.database.goalContributions,
+                    oldToNewTransactionIdMap,
+                )
+            }
+            if (f.subscriptionSuggestions) {
+                importSubscriptionSuggestionsWithMerge(
+                    backup.database.subscriptionSuggestions,
+                    oldToNewTransactionIdMap,
+                )
+            }
+            if (f.prepaidExpenses) {
+                importPrepaidWithMerge(
+                    backup.database.prepaidExpenses,
+                    backup.database.prepaidAllocations,
+                    oldToNewTransactionIdMap,
+                )
+            }
+            if (f.plannedPurchases) {
+                importPlannedPurchasesWithMerge(
+                    backup.database.plannedPurchases,
+                    backup.database.purchaseFunding,
+                    backup.database.purchaseProtectedRates,
+                )
             }
         }
 
@@ -766,7 +859,8 @@ class BackupImporter @Inject constructor(
             importedCategories = importedCategories,
             skippedDuplicates = skippedDuplicates,
             latestTransactionTimestamp = if (importedTransactions > 0)
-                latestTransactionTimestampMillis(backup.database.transactions) else null
+                latestTransactionTimestampMillis(backup.database.transactions) else null,
+            backupCreatedTimestamp = backupCreatedTimestampMillis(backup.created)
         )
     }
 
@@ -777,7 +871,8 @@ class BackupImporter @Inject constructor(
      */
     private suspend fun importGoalsWithMerge(
         goals: List<GoalEntity>,
-        contributions: List<GoalContributionEntity>
+        contributions: List<GoalContributionEntity>,
+        oldToNewTransactionIdMap: Map<Long, Long> = emptyMap()
     ) {
         val existingNames = database.goalDao().getAllGoals().first()
             .map { it.name.lowercase() }.toSet()
@@ -785,10 +880,116 @@ class BackupImporter @Inject constructor(
             if (!existingNames.contains(goal.name.lowercase())) {
                 val newGoalId = database.goalDao().insertGoal(goal.copy(id = 0))
                 contributions.filter { it.goalId == goal.id }.forEach { contribution ->
+                    val mappedTransactionId = contribution.transactionId?.let { oldId ->
+                        if (oldToNewTransactionIdMap.isEmpty()) oldId
+                        else oldToNewTransactionIdMap[oldId]
+                    }
                     database.goalContributionDao().insertContribution(
-                        contribution.copy(id = 0, goalId = newGoalId)
+                        contribution.copy(
+                            id = 0,
+                            goalId = newGoalId,
+                            transactionId = mappedTransactionId,
+                        )
                     )
                 }
+            }
+        }
+    }
+
+    /**
+     * Import pending subscription suggestions. Suggestions are keyed by their
+     * stable dedupe key, so an existing local suggestion wins.
+     */
+    private suspend fun importSubscriptionSuggestionsWithMerge(
+        suggestions: List<SubscriptionSuggestionEntity>,
+        oldToNewTransactionIdMap: Map<Long, Long>
+    ) {
+        val existingKeys = database.subscriptionSuggestionDao().getAllSuggestions()
+            .map { it.key }.toSet()
+        suggestions.forEach { suggestion ->
+            if (!existingKeys.contains(suggestion.key)) {
+                val mappedTransactionId = suggestion.transactionId?.let { oldId ->
+                    if (oldToNewTransactionIdMap.isEmpty()) oldId
+                    else oldToNewTransactionIdMap[oldId]
+                }
+                database.subscriptionSuggestionDao().save(
+                    suggestion.copy(transactionId = mappedTransactionId)
+                )
+            }
+        }
+    }
+
+    /**
+     * Import prepaid expenses together with their recognition schedules.
+     * Expenses are matched by merchant/category/amount/start date and their
+     * source transaction reference is remapped when transactions were merged.
+     */
+    private suspend fun importPrepaidWithMerge(
+        expenses: List<PrepaidExpenseEntity>,
+        allocations: List<PrepaidAllocationEntity>,
+        oldToNewTransactionIdMap: Map<Long, Long>
+    ) {
+        fun keyOf(expense: PrepaidExpenseEntity) = listOf(
+            expense.merchantName.trim().lowercase(),
+            expense.category.trim().lowercase(),
+            expense.totalAmount.stripTrailingZeros().toPlainString(),
+            expense.currency.uppercase(),
+            expense.startDate.toString(),
+            expense.totalMonths.toString(),
+            expense.profileId?.toString().orEmpty(),
+        ).joinToString("|")
+
+        val existingKeys = database.prepaidExpenseDao().getAllPrepaidExpenses().first()
+            .mapTo(mutableSetOf()) { keyOf(it) }
+
+        expenses.forEach { expense ->
+            if (existingKeys.add(keyOf(expense))) {
+                val mappedSourceId = oldToNewTransactionIdMap[expense.sourceTransactionId]
+                    ?: expense.sourceTransactionId
+                val newId = database.prepaidExpenseDao().insert(
+                    expense.copy(id = 0, sourceTransactionId = mappedSourceId)
+                )
+                val childAllocations = allocations
+                    .filter { it.prepaidExpenseId == expense.id }
+                    .map { it.copy(id = 0, prepaidExpenseId = newId) }
+                if (childAllocations.isNotEmpty()) {
+                    database.prepaidAllocationDao().insertAll(childAllocations)
+                }
+            }
+        }
+    }
+
+    /**
+     * Import the spending planner: planned purchases, per-currency funding
+     * balances, and protected savings rates. Identifiers are stable UUIDs /
+     * currency keys, so existing local rows are kept as-is on merge.
+     */
+    private suspend fun importPlannedPurchasesWithMerge(
+        purchases: List<PlannedPurchaseEntity>,
+        funding: List<PurchaseFundingEntity>,
+        protectedRates: List<PurchaseProtectedRateEntity>
+    ) {
+        val dao = database.plannedPurchaseDao()
+
+        val existingPurchaseIds = dao.getAllPurchases().mapTo(mutableSetOf()) { it.id }
+        purchases.forEach { purchase ->
+            if (existingPurchaseIds.add(purchase.id)) {
+                dao.savePurchase(purchase)
+            }
+        }
+
+        val existingCurrencies = dao.getAllFunding().mapTo(mutableSetOf()) { it.currency }
+        funding.forEach { entry ->
+            if (existingCurrencies.add(entry.currency)) {
+                dao.saveFunding(entry)
+            }
+        }
+
+        val existingRateKeys = dao.getAllProtectedRates()
+            .mapTo(mutableSetOf()) { "${it.currency}|${it.effectiveMonth}" }
+        protectedRates.forEach { rate ->
+            if (existingRateKeys.add("${rate.currency}|${rate.effectiveMonth}")) {
+                dao.saveProtectedRate(rate)
             }
         }
     }
@@ -812,11 +1013,30 @@ class BackupImporter @Inject constructor(
     }
 
     private suspend fun importSubscriptionsWithMerge(subscriptions: List<SubscriptionEntity>) {
-        val existing = database.subscriptionDao().getAllSubscriptions().first()
-            .map { "${it.merchantName}_${it.amount}" }.toSet()
+        fun keyOf(s: SubscriptionEntity) =
+            "${s.merchantName.lowercase()}_${s.amount.stripTrailingZeros().toPlainString()}_${s.currency}"
+        val existingByKey = database.subscriptionDao().getAllSubscriptions().first()
+            .associateBy { keyOf(it) }
+        val seenKeys = existingByKey.keys.toMutableSet()
         subscriptions.forEach { subscription ->
-            if (!existing.contains("${subscription.merchantName}_${subscription.amount}")) {
-                database.subscriptionDao().insertSubscription(subscription.copy(id = 0))
+            val key = keyOf(subscription)
+            val local = existingByKey[key]
+            if (local == null) {
+                if (seenKeys.add(key)) {
+                    database.subscriptionDao().insertSubscription(subscription.copy(id = 0))
+                }
+            } else {
+                database.subscriptionDao().updateSubscription(
+                    local.copy(
+                        nextPaymentDate = subscription.nextPaymentDate ?: local.nextPaymentDate,
+                        state = subscription.state,
+                        bankName = subscription.bankName ?: local.bankName,
+                        umn = subscription.umn ?: local.umn,
+                        category = subscription.category ?: local.category,
+                        smsBody = subscription.smsBody ?: local.smsBody,
+                        updatedAt = subscription.updatedAt
+                    )
+                )
             }
         }
     }

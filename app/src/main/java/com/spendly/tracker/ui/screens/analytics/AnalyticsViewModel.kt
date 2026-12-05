@@ -12,7 +12,9 @@ import com.spendly.tracker.data.repository.TransactionRepository
 import com.spendly.tracker.data.repository.InsightsRepository
 import com.spendly.tracker.domain.model.SmartInsight
 import com.spendly.tracker.domain.usecase.ComputeInsightsUseCase
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import com.spendly.tracker.presentation.common.TimePeriod
 import com.spendly.tracker.presentation.common.TransactionTypeFilter
 import com.spendly.tracker.presentation.common.defaultTimePeriod
@@ -31,7 +33,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import javax.inject.Inject
@@ -51,8 +55,7 @@ class AnalyticsViewModel @Inject constructor(
     private val savedStateHandle: androidx.lifecycle.SavedStateHandle
 ) : ViewModel() {
 
-    private val _selectedPeriod = MutableStateFlow(TimePeriod.THIS_MONTH)
-    val selectedPeriod: StateFlow<TimePeriod> = _selectedPeriod.asStateFlow()
+    private val periodSelection = MutableStateFlow<AnalyticsPeriodSelection?>(null)
     
     private val _transactionTypeFilter = MutableStateFlow(TransactionTypeFilter.EXPENSE)
     val transactionTypeFilter: StateFlow<TransactionTypeFilter> = _transactionTypeFilter.asStateFlow()
@@ -91,21 +94,43 @@ class AnalyticsViewModel @Inject constructor(
     private val _selectedChartType = MutableStateFlow(ChartType.LINE)
     val selectedChartType: StateFlow<ChartType> = _selectedChartType.asStateFlow()
 
-    private val _periodAnchorMonthKey = savedStateHandle.getStateFlow<String?>("periodAnchorMonth", null)
+    /** Current day, refreshed at midnight so an open-ended custom range keeps extending. */
+    private val _today = MutableStateFlow(LocalDate.now())
+
+    private val periodAnchorMonthKey = "periodAnchorMonth"
 
     /** True when month scrubber follows calendar months; false for pay-month boundaries. */
     private val periodNavUsesCalendarKey = "periodNavUsesCalendar"
 
-    /** Nominal month key for pay-month / calendar-month scrubbing (may span two calendar months). */
-    val periodAnchorMonth: StateFlow<YearMonth?> = _periodAnchorMonthKey
-        .map { key -> key?.let { YearMonth.parse(it) } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
     init {
         viewModelScope.launch {
-            val default = defaultTimePeriod(userPreferencesRepository.useFinancialMonth.first())
-            _selectedPeriod.value = default
-            updatePeriodAnchorForChip(default)
+            val (savedName, savedRange) = userPreferencesRepository.getAnalyticsPeriod().first()
+            val savedPeriod = savedName?.let { name -> runCatching { TimePeriod.valueOf(name) }.getOrNull() }
+            val restoredPeriod = when {
+                savedPeriod == TimePeriod.CUSTOM && savedRange == null -> null
+                else -> savedPeriod
+            } ?: defaultTimePeriod(userPreferencesRepository.useFinancialMonth.first())
+
+            if (restoredPeriod == TimePeriod.CUSTOM && savedRange != null) {
+                val end = if (savedRange.endsNow) LocalDate.now().toEpochDay() else savedRange.endEpochDay
+                savedStateHandle["customDateRange"] = savedRange.startEpochDay to end
+                savedStateHandle["customRangeEndsNow"] = savedRange.endsNow
+            } else if (restoredPeriod != TimePeriod.CUSTOM) {
+                savedStateHandle["customDateRange"] = null
+                savedStateHandle["customRangeEndsNow"] = false
+            }
+            updatePeriodAnchorForChip(restoredPeriod)
+            publishPeriodSelection(restoredPeriod, persist = false)
+        }
+
+        // Keep an open-ended custom range current while the screen stays open across midnight.
+        viewModelScope.launch {
+            while (true) {
+                _today.value = LocalDate.now()
+                val now = LocalDateTime.now()
+                val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay()
+                delay(Duration.between(now, nextMidnight).toMillis().coerceAtLeast(60_000L))
+            }
         }
 
         viewModelScope.launch {
@@ -140,22 +165,23 @@ class AnalyticsViewModel @Inject constructor(
         }
     }
 
-    // Store custom date range as epoch days to survive process death
-    // Stored as Pair<Long, Long> (startEpochDay, endEpochDay) in SavedStateHandle
-    private val _customDateRangeEpochDays = savedStateHandle.getStateFlow<Pair<Long, Long>?>("customDateRange", null)
-
-    // Expose as LocalDate pair for convenience
-    val customDateRange: StateFlow<Pair<LocalDate, LocalDate>?> = _customDateRangeEpochDays
-        .map { epochDays ->
-            epochDays?.let { (startEpochDay, endEpochDay) ->
-                LocalDate.ofEpochDay(startEpochDay) to LocalDate.ofEpochDay(endEpochDay)
+    private fun publishPeriodSelection(period: TimePeriod, persist: Boolean = true) {
+        val range = savedStateHandle.get<Pair<Long, Long>>("customDateRange")
+        val selection = AnalyticsPeriodSelection(
+            period = period,
+            customRange = range?.let { LocalDate.ofEpochDay(it.first) to LocalDate.ofEpochDay(it.second) },
+            endsNow = savedStateHandle.get<Boolean>("customRangeEndsNow") == true,
+            anchorMonth = savedStateHandle.get<String>(periodAnchorMonthKey)?.let(YearMonth::parse),
+        )
+        periodSelection.value = selection
+        if (persist) {
+            viewModelScope.launch {
+                userPreferencesRepository.saveAnalyticsPeriod(
+                    period.name, range?.first, range?.second, selection.endsNow,
+                )
             }
         }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.Eagerly,
-            initialValue = null
-        )
+    }
 
     private val _availableCurrencies = MutableStateFlow<List<String>>(emptyList())
     val availableCurrencies: StateFlow<List<String>> = _availableCurrencies.asStateFlow()
@@ -169,12 +195,12 @@ class AnalyticsViewModel @Inject constructor(
     // UI state used by the composable
     val uiState: StateFlow<AnalyticsUiState> = combine(
         combine(
-            _selectedPeriod,
-            customDateRange,
+            periodSelection.filterNotNull(),
+            _today,
             _transactionTypeFilter,
-            _selectedCurrency,
-        ) { period, customRange, typeFilter, currency ->
-            listOf(period, customRange, typeFilter, currency)
+            _selectedCurrency.filter { it.isNotBlank() },
+        ) { selection, today, typeFilter, currency ->
+            listOf(selection, today, typeFilter, currency)
         },
         combine(
             _isUnifiedMode,
@@ -203,9 +229,14 @@ class AnalyticsViewModel @Inject constructor(
         val fl = filterPack as List<Any?>
         @Suppress("UNCHECKED_CAST")
         val pr = prefsPack as List<Any?>
+        val selection = pl[0] as AnalyticsPeriodSelection
+        val today = pl[1] as LocalDate
         FilterState(
-            period = pl[0] as TimePeriod,
-            customRange = pl[1] as Pair<LocalDate, LocalDate>?,
+            period = selection.period,
+            customRange = selection.customRange?.let { (start, end) ->
+                start to if (selection.endsNow) maxOf(today, start) else end
+            },
+            anchorMonth = selection.anchorMonth,
             typeFilter = pl[2] as TransactionTypeFilter,
             currency = pl[3] as String,
             isUnifiedMode = fl[0] as Boolean,
@@ -218,8 +249,11 @@ class AnalyticsViewModel @Inject constructor(
             salaryDayAdjustment = pr[5] as DateRangeUtils.SalaryDayAdjustment,
         )
     }.flatMapLatest { filterState ->
-        var dateRange = resolveDateRangeForSelection(
-            period = filterState.period,
+        val period = if (filterState.period == TimePeriod.CUSTOM && filterState.customRange == null) {
+            defaultTimePeriod(filterState.useFinancialMonth)
+        } else filterState.period
+        val dateRange = resolveDateRangeForSelection(
+            period = period,
             customRange = filterState.customRange,
             monthStartDay = filterState.monthStartDay,
             useFinancialMonth = filterState.useFinancialMonth,
@@ -228,28 +262,8 @@ class AnalyticsViewModel @Inject constructor(
             budgetPeriodEndDay = filterState.budgetPeriodEndDay,
             salaryDayAdjustment = filterState.salaryDayAdjustment,
         )
-        if (dateRange == null && filterState.period == TimePeriod.CUSTOM) {
-            val fallbackPeriod = defaultTimePeriod(filterState.useFinancialMonth)
-            android.util.Log.e(
-                "AnalyticsViewModel",
-                "CUSTOM period selected but no date range set - falling back to $fallbackPeriod",
-            )
-            _selectedPeriod.value = fallbackPeriod
-            dateRange = resolveDateRangeForSelection(
-                period = fallbackPeriod,
-                customRange = null,
-                monthStartDay = filterState.monthStartDay,
-                useFinancialMonth = filterState.useFinancialMonth,
-                monthStartOverrides = filterState.monthStartOverrides,
-                useFixedBudgetPeriodEnd = filterState.useFixedBudgetPeriodEnd,
-                budgetPeriodEndDay = filterState.budgetPeriodEndDay,
-                salaryDayAdjustment = filterState.salaryDayAdjustment,
-            )
-        }
-
         if (dateRange == null) {
-            // No valid date range, return empty state
-            flowOf(AnalyticsUiState(isLoading = false))
+            flowOf(AnalyticsUiState(period = period, periodAnchorMonth = filterState.anchorMonth))
         } else {
             // First load all transactions for the date range to get available currencies
             transactionRepository.getNetTransactionsBetweenDates(
@@ -262,29 +276,23 @@ class AnalyticsViewModel @Inject constructor(
                 )
                 _availableCurrencies.value = allCurrencies
 
-                // Auto-select primary currency if not already selected or if current currency no longer exists
-                val currentSelectedCurrency = filterState.currency
-                if (!allCurrencies.contains(currentSelectedCurrency) && allCurrencies.isNotEmpty()) {
-                    val baseCurrency = _selectedCurrency.value.ifEmpty { allCurrencies.first() }
-                    _selectedCurrency.value = if (allCurrencies.contains(baseCurrency)) baseCurrency else allCurrencies.first()
-                }
-
-                // Use database-level filtering for better performance
-                // Load transactions with splits for proper category breakdown
-                if (filterState.isUnifiedMode) {
-                    // Unified mode: load ALL currencies
-                    transactionRepository.getTransactionsWithSplitsFiltered(
-                        startDate = dateRange.first,
-                        endDate = dateRange.second
-                    ).map { txs -> Triple(txs, filterState.typeFilter, true) }
+                val displayCurrency = if (filterState.isUnifiedMode || filterState.currency in allCurrencies) {
+                    filterState.currency
                 } else {
-                    transactionRepository.getTransactionsWithSplitsFiltered(
-                        startDate = dateRange.first,
-                        endDate = dateRange.second,
-                        currency = filterState.currency
-                    ).map { txs -> Triple(txs, filterState.typeFilter, false) }
+                    allCurrencies.firstOrNull() ?: filterState.currency
                 }
-            }.mapLatest { (allTransactionsWithSplits, transactionTypeFilter, isUnified) ->
+                if (_selectedCurrency.value == filterState.currency && displayCurrency != filterState.currency) {
+                    _selectedCurrency.value = displayCurrency
+                }
+                val transactions = if (filterState.isUnifiedMode) {
+                    transactionRepository.getTransactionsWithSplitsFiltered(dateRange.first, dateRange.second)
+                } else {
+                    transactionRepository.getTransactionsWithSplitsFiltered(dateRange.first, dateRange.second, displayCurrency)
+                }
+                transactions.map { it to displayCurrency }
+            }.mapLatest { (allTransactionsWithSplits, displayCurrency) ->
+                val isUnified = filterState.isUnifiedMode
+                val transactionTypeFilter = filterState.typeFilter
                 // Filter by transaction type in memory (splits are already loaded)
                 // Exclude loan repayments — they are fixed obligations, not discretionary spending
                 // EXPENSE filter includes CREDIT card transactions — both represent money spent
@@ -330,7 +338,6 @@ class AnalyticsViewModel @Inject constructor(
                 } ?: filteredTransactionsWithSplits
 
                 val filteredTransactions = categoryFilteredWithSplits.map { it.transaction }
-                val displayCurrency = _selectedCurrency.value
 
                 // Calculate total — convert if unified mode
                 var totalSpending = BigDecimal.ZERO
@@ -342,32 +349,32 @@ class AnalyticsViewModel @Inject constructor(
                     totalSpending = filteredTransactions.sumOf { it.amount.toDouble() }.toBigDecimal()
                 }
 
-                // Build category breakdown considering splits
-                val categoryAmounts = mutableMapOf<String, BigDecimal>()
-                val categoryTransactionCounts = mutableMapOf<String, Int>()
-
+                // Keep the allocated amounts so the category detail uses the same totals.
+                val categorySpending = mutableMapOf<String, MutableList<CategorySpend>>()
                 for (txWithSplits in categoryFilteredWithSplits) {
-                    val fromCurrency = txWithSplits.transaction.currency
+                    val transaction = txWithSplits.transaction
                     txWithSplits.getAmountByCategory().forEach { (category, amount) ->
                         val categoryName = category.ifEmpty { "Others" }
-                        val converted = if (isUnified) {
-                            currencyConversionService.convertAmount(amount, fromCurrency, displayCurrency)
+                        val converted = convertAmount(amount, transaction.currency, displayCurrency, isUnified)
+                        val spends = categorySpending.getOrPut(categoryName) { mutableListOf() }
+                        val last = spends.lastOrNull()
+                        if (last != null && last.transaction.id == transaction.id) {
+                            spends[spends.lastIndex] = last.copy(amount = last.amount + converted)
                         } else {
-                            amount
+                            spends.add(CategorySpend(transaction, converted))
                         }
-                        categoryAmounts[categoryName] = (categoryAmounts[categoryName] ?: BigDecimal.ZERO) + converted
-                        categoryTransactionCounts[categoryName] = (categoryTransactionCounts[categoryName] ?: 0) + 1
                     }
                 }
 
-                val categoryBreakdown = categoryAmounts.map { (categoryName, categoryTotal) ->
+                val categoryBreakdown = categorySpending.map { (categoryName, spends) ->
+                    val categoryTotal = spends.sumOf { it.amount }
                     CategoryData(
                         name = categoryName,
                         amount = categoryTotal,
                         percentage = if (totalSpending > BigDecimal.ZERO) {
                             (categoryTotal.divide(totalSpending, 4, java.math.RoundingMode.HALF_UP) * BigDecimal(100)).toFloat()
                         } else 0f,
-                        transactionCount = categoryTransactionCounts[categoryName] ?: 0
+                        transactionCount = spends.size
                     )
                 }.sortedByDescending { it.amount }
 
@@ -416,8 +423,8 @@ class AnalyticsViewModel @Inject constructor(
                 // start drifts by a day and drops rows dated on the previous period's first day.
                 val previousPeriod = previousPeriodRange(
                     dateRange = dateRange,
-                    period = filterState.period,
-                    isMonthNavigation = periodAnchorMonth.value != null,
+                    period = period,
+                    isMonthNavigation = filterState.anchorMonth != null,
                     monthStartDay = filterState.monthStartDay,
                     useFinancialMonth = filterState.useFinancialMonth,
                     monthStartOverrides = filterState.monthStartOverrides,
@@ -434,7 +441,7 @@ class AnalyticsViewModel @Inject constructor(
                     transactionRepository.getTransactionsWithSplitsFiltered(
                         startDate = previousPeriod.first,
                         endDate = previousPeriod.second,
-                        currency = filterState.currency,
+                        currency = displayCurrency,
                     ).first()
                 }
                 // Flow totals (outflow, spending) are compared against the slice of the previous
@@ -553,18 +560,40 @@ class AnalyticsViewModel @Inject constructor(
                     transactions = filteredTransactions,
                     startDate = dateRange.first,
                     endDate = dateRange.second,
+                    selectedPeriod = period,
                 )
                 val allPeriodTransactions = allTransactionsWithSplits.map { it.transaction }
 
+                // Same rules as computeIncomeSummary, so the source list always sums to the hero figure.
+                val incomeSources = allPeriodTransactions
+                    .filter {
+                        !it.isExcludedFromTracking &&
+                            it.transactionType == TransactionType.INCOME &&
+                            it.loanId == null
+                    }
+                    .groupBy { it.merchantName.trim().ifBlank { "Income" } }
+                    .map { (name, rows) ->
+                        IncomeSourceData(
+                            name = name,
+                            total = rows.fold(BigDecimal.ZERO) { acc, tx ->
+                                acc + convertAmount(tx.amount, tx.currency, displayCurrency, isUnified)
+                            },
+                            count = rows.size,
+                        )
+                    }
+                    .filter { it.total > BigDecimal.ZERO }
+                    .sortedByDescending { it.total }
+
                 AnalyticsUiState(
                     transactions = filteredTransactions,
+                    periodTransactions = allPeriodTransactions,
                     totalExpense = totalSpending,
                     totalIncome = BigDecimal.ZERO,
                     netSavings = BigDecimal.ZERO,
                     categoryBreakdown = categoryBreakdown,
                     topMerchants = merchantBreakdown,
                     amountBuckets = amountBuckets,
-                    spendingTrend = calculateSpendingTrend(filteredTransactions, dateRange.first, dateRange.second),
+                    spendingTrend = calculateSpendingTrend(filteredTransactions, trendBuckets, displayCurrency),
                     incomeTrend = calculateIncomeTrend(
                         transactions = allPeriodTransactions,
                         buckets = trendBuckets,
@@ -580,6 +609,8 @@ class AnalyticsViewModel @Inject constructor(
                     isLoading = false,
                     error = null,
                     dateRange = dateRange,
+                    period = period,
+                    periodAnchorMonth = filterState.anchorMonth,
                     periodStart = dateRange.first,
                     periodEnd = dateRange.second,
                     periodOutflow = periodOutflow,
@@ -589,7 +620,9 @@ class AnalyticsViewModel @Inject constructor(
                     accountBreakdowns = accountBreakdowns,
                     currency = displayCurrency,
                     insights = insights.value,
+                    incomeSources = incomeSources,
                     categorizationCoverage = coverage,
+                    categorySpending = categorySpending,
                 )
             }
         }
@@ -599,12 +632,51 @@ class AnalyticsViewModel @Inject constructor(
         initialValue = AnalyticsUiState(isLoading = true)
     )
 
+    internal fun categoryAnalytics(category: String): Flow<CategoryAnalyticsUiState> = uiState.map { state ->
+        val summary = state.categoryBreakdown.firstOrNull { it.name == category }
+        val range = state.dateRange
+        if (summary == null || range == null) {
+            return@map CategoryAnalyticsUiState(isLoading = state.isLoading)
+        }
+
+        val spending = state.categorySpending[category].orEmpty()
+        val dailyTotals = spending.groupingBy { it.transaction.dateTime.toLocalDate() }
+            .fold(BigDecimal.ZERO) { total, spend -> total + spend.amount }
+        val trend = trendBuckets(state.transactions, range.first, range.second, state.period).map { bucket ->
+            var date = bucket.start
+            var amount = BigDecimal.ZERO
+            while (date <= bucket.end) {
+                amount += dailyTotals[date] ?: BigDecimal.ZERO
+                date = date.plusDays(1)
+            }
+            BalancePoint(bucket.timestamp.atStartOfDay(), amount, state.currency)
+        }
+        val merchants = spending.groupBy { it.transaction.merchantName }.map { (merchant, spends) ->
+            MerchantData(
+                name = merchant,
+                amount = spends.sumOf { it.amount },
+                transactionCount = spends.size,
+                isSubscription = spends.any { it.transaction.isRecurring },
+            )
+        }.sortedByDescending { it.amount }.take(5)
+
+        CategoryAnalyticsUiState(
+            isLoading = false,
+            summary = summary,
+            range = range,
+            currency = state.currency,
+            trend = trend,
+            merchants = merchants,
+        )
+    }.flowOn(Dispatchers.Default)
+
     fun selectPeriod(period: TimePeriod) {
         if (period != TimePeriod.CUSTOM) {
             savedStateHandle["customDateRange"] = null
+            savedStateHandle["customRangeEndsNow"] = false
             updatePeriodAnchorForChip(period)
         }
-        _selectedPeriod.value = period
+        publishPeriodSelection(period)
     }
 
     private fun updatePeriodAnchorForChip(period: TimePeriod) {
@@ -614,7 +686,7 @@ class AnalyticsViewModel @Inject constructor(
             TimePeriod.LAST_3_MONTHS, TimePeriod.LAST_6_MONTHS, TimePeriod.THIS_YEAR -> null
             TimePeriod.ALL, TimePeriod.CURRENT_FY, TimePeriod.CUSTOM -> null
         }
-        savedStateHandle["periodAnchorMonth"] = anchor?.toString()
+        savedStateHandle[periodAnchorMonthKey] = anchor?.toString()
         when (period) {
             TimePeriod.CALENDAR_MONTH -> savedStateHandle[periodNavUsesCalendarKey] = true
             TimePeriod.THIS_MONTH, TimePeriod.LAST_MONTH -> savedStateHandle[periodNavUsesCalendarKey] = false
@@ -626,7 +698,7 @@ class AnalyticsViewModel @Inject constructor(
     /** Whether scrubber steps calendar months vs pay months (from chip or persisted nav mode). */
     private fun resolveUsesCalendarMonthNavigation(): Boolean {
         savedStateHandle.get<Boolean>(periodNavUsesCalendarKey)?.let { return it }
-        return _selectedPeriod.value == TimePeriod.CALENDAR_MONTH
+        return periodSelection.value?.period == TimePeriod.CALENDAR_MONTH
     }
 
     fun setTransactionTypeFilter(filter: TransactionTypeFilter) {
@@ -653,14 +725,6 @@ class AnalyticsViewModel @Inject constructor(
     }
 
     /**
-     * Sets a custom date range filter and switches the period to CUSTOM.
-     * Date range is persisted in SavedStateHandle to survive process death.
-     *
-     * @param startDate The start date (inclusive)
-     * @param endDate The end date (inclusive)
-     * @throws IllegalArgumentException if startDate > endDate
-     */
-    /**
      * @param anchorMonth When set (month scrubber), keeps prev/next navigation. Null for manual date-picker ranges.
      */
     fun setCustomDateRange(
@@ -672,32 +736,38 @@ class AnalyticsViewModel @Inject constructor(
             "Start date ($startDate) must be before or equal to end date ($endDate)"
         }
         savedStateHandle["customDateRange"] = startDate.toEpochDay() to endDate.toEpochDay()
-        savedStateHandle["periodAnchorMonth"] = anchorMonth?.toString()
+        savedStateHandle["customRangeEndsNow"] = false
+        savedStateHandle[periodAnchorMonthKey] = anchorMonth?.toString()
         if (anchorMonth == null) {
             savedStateHandle.remove<Boolean>(periodNavUsesCalendarKey)
         }
-        _selectedPeriod.value = TimePeriod.CUSTOM
+        publishPeriodSelection(TimePeriod.CUSTOM)
     }
 
     /**
-     * Clears the custom date range and resets to THIS_MONTH period.
-     * Always safe to call - ensures we never have CUSTOM period with null dates.
+     * Sets a custom range that starts on [startDate] and keeps its end on the current day.
+     *
+     * The stored end is refreshed to today each time the range is read, so the analytics period
+     * grows by a day without the user having to edit it.
      */
-    fun clearCustomDateRange() {
-        savedStateHandle["customDateRange"] = null
-        if (_selectedPeriod.value == TimePeriod.CUSTOM) {
-            viewModelScope.launch {
-                val default = defaultTimePeriod(userPreferencesRepository.useFinancialMonth.first())
-                _selectedPeriod.value = default
-                updatePeriodAnchorForChip(default)
-            }
+    fun setCustomDateRangeUntilNow(startDate: LocalDate) {
+        val today = LocalDate.now()
+        require(startDate <= today) {
+            "Start date ($startDate) must be before or equal to today ($today)"
         }
+        savedStateHandle["customDateRange"] = startDate.toEpochDay() to today.toEpochDay()
+        savedStateHandle["customRangeEndsNow"] = true
+        savedStateHandle[periodAnchorMonthKey] = null
+        savedStateHandle.remove<Boolean>(periodNavUsesCalendarKey)
+        publishPeriodSelection(TimePeriod.CUSTOM)
     }
 
     /**
      * Steps to an adjacent pay-month or calendar-month anchor ([yearMonth] key).
      */
-    fun navigateToMonth(yearMonth: YearMonth) {
+    fun stepMonth(offset: Long) {
+        val yearMonth = periodSelection.value?.anchorMonth?.plusMonths(offset) ?: return
+        if (yearMonth > YearMonth.now()) return
         val payPeriodEnabled = useFinancialMonth.value
         val usesCalendar = resolveUsesCalendarMonthNavigation()
         when {
@@ -737,9 +807,9 @@ class AnalyticsViewModel @Inject constructor(
     private fun trendBuckets(
         transactions: List<com.spendly.tracker.data.database.entity.TransactionEntity>,
         startDate: LocalDate,
-        endDate: LocalDate
+        endDate: LocalDate,
+        selectedPeriod: TimePeriod,
     ): List<TrendBucket> {
-        val selectedPeriod = _selectedPeriod.value
         val buckets = mutableListOf<TrendBucket>()
 
         when {
@@ -841,11 +911,11 @@ class AnalyticsViewModel @Inject constructor(
 
     private fun calculateSpendingTrend(
         transactions: List<com.spendly.tracker.data.database.entity.TransactionEntity>,
-        startDate: LocalDate,
-        endDate: LocalDate
+        buckets: List<TrendBucket>,
+        displayCurrency: String,
     ): List<BalancePoint> {
-        val currency = transactions.firstOrNull()?.currency ?: _selectedCurrency.value
-        return trendBuckets(transactions, startDate, endDate).map { bucket ->
+        val currency = transactions.firstOrNull()?.currency ?: displayCurrency
+        return buckets.map { bucket ->
             val totalAmount = transactions
                 .filter { it.dateTime.toLocalDate() in bucket.start..bucket.end }
                 .sumOf { it.amount.toDouble() }
@@ -1326,9 +1396,17 @@ internal fun equalLengthWindowBefore(dateRange: Pair<LocalDate, LocalDate>): Pai
  * Internal state for combining all filter parameters.
  * Used in reactive Flow to trigger data reload when any filter changes.
  */
+private data class AnalyticsPeriodSelection(
+    val period: TimePeriod,
+    val customRange: Pair<LocalDate, LocalDate>?,
+    val endsNow: Boolean,
+    val anchorMonth: YearMonth?,
+)
+
 private data class FilterState(
     val period: TimePeriod,
     val customRange: Pair<LocalDate, LocalDate>?,
+    val anchorMonth: YearMonth?,
     val typeFilter: TransactionTypeFilter,
     val currency: String,
     val isUnifiedMode: Boolean = false,
@@ -1344,6 +1422,8 @@ private data class FilterState(
 
 data class AnalyticsUiState(
     val transactions: List<TransactionEntity> = emptyList(),
+    /** Every transaction in the active period, before the type filter is applied. */
+    val periodTransactions: List<TransactionEntity> = emptyList(),
     val totalExpense: BigDecimal = BigDecimal.ZERO,
     val totalIncome: BigDecimal = BigDecimal.ZERO,
     val netSavings: BigDecimal = BigDecimal.ZERO,
@@ -1358,6 +1438,8 @@ data class AnalyticsUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
     val dateRange: Pair<LocalDate, LocalDate>? = null,
+    val period: TimePeriod = TimePeriod.THIS_MONTH,
+    val periodAnchorMonth: YearMonth? = null,
     val periodStart: LocalDate? = null,
     val periodEnd: LocalDate? = null,
     val periodOutflow: PeriodOutflowSummary? = null,
@@ -1367,7 +1449,28 @@ data class AnalyticsUiState(
     val accountBreakdowns: Map<String, List<AccountSpendData>> = emptyMap(),
     val currency: String = "INR",
     val insights: List<SmartInsight> = emptyList(),
-    val categorizationCoverage: Float = 1f
+    /** Income grouped by payer, converted to the display currency and filtered like [incomeSummary]. */
+    val incomeSources: List<IncomeSourceData> = emptyList(),
+    val categorizationCoverage: Float = 1f,
+    val categorySpending: Map<String, List<CategorySpend>> = emptyMap(),
+)
+
+data class CategorySpend(val transaction: TransactionEntity, val amount: BigDecimal)
+
+internal data class CategoryAnalyticsUiState(
+    val isLoading: Boolean = true,
+    val summary: CategoryData? = null,
+    val range: Pair<LocalDate, LocalDate>? = null,
+    val currency: String = "INR",
+    val trend: List<BalancePoint> = emptyList(),
+    val merchants: List<MerchantData> = emptyList(),
+)
+
+/** One payer's contribution to the active period income. */
+data class IncomeSourceData(
+    val name: String,
+    val total: BigDecimal,
+    val count: Int,
 )
 
 /** Spending plus investments for the active period (independent of type filter). */

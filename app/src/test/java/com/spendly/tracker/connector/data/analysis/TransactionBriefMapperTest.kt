@@ -1,7 +1,11 @@
 package com.spendly.tracker.connector.data.analysis
 
+import com.spendly.tracker.connector.domain.Beneficiary
 import com.spendly.tracker.connector.domain.FinancialType
 import com.spendly.tracker.connector.domain.PaymentMethod
+import com.spendly.tracker.connector.domain.Recurrence
+import com.spendly.tracker.connector.domain.SpendingFlexibility
+import com.spendly.tracker.connector.domain.SpendingNature
 import com.spendly.tracker.connector.domain.RefundKind
 import com.spendly.tracker.connector.domain.RefundMatchStatus
 import com.spendly.tracker.data.database.entity.LoanDirection
@@ -112,6 +116,27 @@ class TransactionBriefMapperTest {
         assertFalse(briefs.first().toString().contains("XX1234"))
         assertFalse(briefs.first().toString().contains("UPI/"))
         assertFalse(briefs.first().toString().contains("should never leave"))
+    }
+
+    @Test
+    fun persistedClassificationOverridesReachTheBrief() {
+        val brief = TransactionBriefMapper.from(
+            listOf(
+                tx(1, "100.00", merchant = "Amazon", category = "Shopping").copy(
+                    spendingNatureOverride = SpendingNature.ESSENTIAL,
+                    spendingFlexibilityOverride = SpendingFlexibility.NON_DISCRETIONARY,
+                    beneficiaryOverride = Beneficiary.CHILD,
+                    recurrenceOverride = Recurrence.ONE_OFF,
+                    subcategoryOverride = "medicine",
+                )
+            )
+        ).single()
+
+        assertEquals(SpendingNature.ESSENTIAL, brief.spendingNature)
+        assertEquals(SpendingFlexibility.NON_DISCRETIONARY, brief.flexibility)
+        assertEquals(Beneficiary.CHILD, brief.beneficiary)
+        assertEquals(Recurrence.ONE_OFF, brief.recurrence)
+        assertEquals("medicine", brief.subcategory)
     }
 
     @Test

@@ -25,10 +25,14 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.spendly.tracker.navigation.AppLock
 import com.spendly.tracker.navigation.Home
 import com.spendly.tracker.navigation.OnBoarding
+import com.spendly.tracker.navigation.PrepaidPlan
 import com.spendly.tracker.navigation.SpendlyNavHost
 import com.spendly.tracker.ui.theme.SpendlyTheme
 import com.spendly.tracker.ui.utils.LocalWindowSizeInfo
@@ -36,7 +40,7 @@ import com.spendly.tracker.ui.utils.rememberWindowSizeInfo
 import com.spendly.tracker.ui.viewmodel.AppLockViewModel
 import com.spendly.tracker.ui.viewmodel.AutoRestoreViewModel
 import com.spendly.tracker.ui.viewmodel.ThemeViewModel
-import com.spendly.tracker.widget.RecentTransactionsWidgetUpdateWorker
+import com.spendly.tracker.widget.WidgetRefresher
 import com.spendly.tracker.worker.InsightsWorker
 
 @Composable
@@ -48,13 +52,17 @@ fun SpendlyApp(
     openAddTransaction: Boolean = false,
     openTransactions: Boolean = false,
     openSubscriptions: Boolean = false,
+    openPrepaidPlanId: Long? = null,
     openBudgets: Boolean = false,
     openSavings: Boolean = false,
     editSavingsGoal: Boolean = false,
+    sharedText: String = "",
     onEditComplete: () -> Unit = {},
     onAddTransactionShortcutHandled: () -> Unit = {},
+    onSharedTextHandled: () -> Unit = {},
     onOpenTransactionsHandled: () -> Unit = {},
     onOpenSubscriptionsHandled: () -> Unit = {},
+    onOpenPrepaidPlanHandled: () -> Unit = {},
     onOpenBudgetsHandled: () -> Unit = {},
     onOpenSavingsHandled: () -> Unit = {},
     onEditSavingsGoalHandled: () -> Unit = {}
@@ -140,6 +148,19 @@ fun SpendlyApp(
         }
     }
 
+    // Navigate to Add Transaction prefilled from text shared into the app
+    // (e.g. a PhonePe/GPay receipt or forwarded bank SMS).
+    LaunchedEffect(sharedText) {
+        if (sharedText.isNotBlank()) {
+            navController.navigate(
+                com.spendly.tracker.navigation.AddTransaction(sharedText = sharedText)
+            ) {
+                launchSingleTop = true
+            }
+            onSharedTextHandled()
+        }
+    }
+
     // Navigate directly to the Transactions list when requested (e.g., from the daily reminder)
     LaunchedEffect(openTransactions) {
         if (openTransactions) {
@@ -157,6 +178,19 @@ fun SpendlyApp(
                 launchSingleTop = true
             }
             onOpenSubscriptionsHandled()
+        }
+    }
+
+    val currentEntry by navController.currentBackStackEntryAsState()
+    val canOpenPrepaidPlan = themeUiState.hasCompletedOnboarding &&
+        !appLockUiState.isLocked && currentEntry?.destination?.hasRoute<AppLock>() == false
+    LaunchedEffect(openPrepaidPlanId, canOpenPrepaidPlan) {
+        if (canOpenPrepaidPlan && openPrepaidPlanId != null) {
+            val entry = currentEntry
+            val alreadyOpen = entry?.destination?.hasRoute<PrepaidPlan>() == true &&
+                entry.toRoute<PrepaidPlan>().planId == openPrepaidPlanId
+            if (!alreadyOpen) navController.navigate(PrepaidPlan(openPrepaidPlanId))
+            onOpenPrepaidPlanHandled()
         }
     }
 
@@ -199,8 +233,7 @@ fun SpendlyApp(
 
     // Keep widgets and insights current when app launches
     LaunchedEffect(Unit) {
-        RecentTransactionsWidgetUpdateWorker.enqueueOneShot(context.applicationContext)
-        com.spendly.tracker.widget.SavingsWidgetUpdateWorker.enqueueOneShot(context.applicationContext)
+        WidgetRefresher.refreshTransactionWidgets(context.applicationContext)
         InsightsWorker.enqueueOneShot(context.applicationContext)
         InsightsWorker.enqueuePeriodic(context.applicationContext)
     }

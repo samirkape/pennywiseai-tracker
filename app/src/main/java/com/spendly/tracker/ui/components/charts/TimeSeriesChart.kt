@@ -1,10 +1,15 @@
 package com.spendly.tracker.ui.components.charts
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,8 +41,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -47,7 +52,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.spendly.tracker.ui.theme.Dimensions
+import com.spendly.tracker.utils.CurrencyFormatter
 import java.math.BigDecimal
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -59,6 +67,9 @@ data class TimePoint(
     val label: String,
     val value: Double,
     val tooltipLabel: String = label,
+    /** Optional accent for this bar or line marker. */
+    val highlightColor: Color? = null,
+    val bucketId: String = label,
 )
 
 /**
@@ -92,22 +103,41 @@ fun TimeSeriesChart(
     height: Dp = 190.dp,
     onPointSelected: ((Int) -> Unit)? = null,
 ) {
+    AnimatedContent(
+        targetState = series to currency,
+        modifier = modifier.fillMaxWidth(),
+        contentKey = { (series, currency) ->
+            currency to series.map { Triple(it.name, it.style, it.points.map(TimePoint::bucketId)) }
+        },
+        transitionSpec = {
+            fadeIn(tween(Dimensions.Animation.quick)) togetherWith fadeOut(tween(Dimensions.Animation.quick))
+        },
+        label = "chartBuckets",
+    ) { (visibleSeries, visibleCurrency) ->
+        TimeSeriesPlot(visibleSeries, visibleCurrency, height, onPointSelected)
+    }
+}
+
+@Composable
+private fun TimeSeriesPlot(
+    series: List<TimeSeriesSeries>,
+    currency: String,
+    height: Dp,
+    onPointSelected: ((Int) -> Unit)?,
+) {
     val palette = chartPalette()
     val textMeasurer = rememberTextMeasurer()
-    var selected by remember(series) { mutableStateOf<Int?>(null) }
+    var selected by remember { mutableStateOf<Int?>(null) }
 
     val usable = series.filter { it.points.isNotEmpty() }
     if (usable.isEmpty()) {
-        ChartEmptyState(message = "No activity in this period", modifier = modifier, height = height)
+        ChartEmptyState(message = "No activity in this period", height = height)
         return
     }
 
     // The series with the most buckets defines the axis; shorter ones align by index.
     val axisSeries = usable.maxByOrNull { it.points.size }!!
-    val pointCount = axisSeries.points.size
-    val maxValue = remember(series) {
-        niceCeiling(series.flatMap { s -> s.points.map { it.value } }.maxOrNull() ?: 0.0)
-    }
+    val axisMax = remember(series) { cappedAxisMax(series) }
     val spikes = remember(series) {
         series.associate { s -> s.name to detectSpikes(s.points.map { it.value }) }
     }
@@ -115,15 +145,25 @@ fun TimeSeriesChart(
         axisSeries.points.indices.maxByOrNull { axisSeries.points[it].value }
     }
 
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(series) {
-        progress.snapTo(0f)
-        progress.animateTo(1f, tween(520))
+    val ratios = remember(series, axisMax) {
+        usable.map { entry -> entry.points.map { (it.value / axisMax).coerceIn(0.0, 1.0).toFloat() } }
     }
-    // Reading the animation value keeps the canvas redrawing while it plays.
-    val animatedProgress = progress.value
+    var drawnRatios by remember { mutableStateOf(ratios) }
+    LaunchedEffect(ratios) {
+        val previous = drawnRatios
+        if (previous != ratios) {
+            animate(0f, 1f, animationSpec = tween(Dimensions.Animation.standard, easing = Dimensions.Easing.standard)) { fraction, _ ->
+                drawnRatios = ratios.mapIndexed { seriesIndex, values ->
+                    values.mapIndexed { index, target ->
+                        val start = previous[seriesIndex][index]
+                        start + (target - start) * fraction
+                    }
+                }
+            }
+        }
+    }
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -150,12 +190,17 @@ fun TimeSeriesChart(
                 }
             }
             Spacer(Modifier.weight(1f))
-            val focus = selected ?: peakIndex
-            if (focus != null) {
+            val focusPoint = (selected ?: peakIndex)?.let { axisSeries.points.getOrNull(it) }
+            if (focusPoint != null) {
                 Text(
-                    text = buildString {
-                        if (selected == null) append("Peak · ")
-                        append(axisSeries.points.getOrNull(focus)?.tooltipLabel.orEmpty())
+                    text = if (selected == null) {
+                        // Keep the true peak visible even when its bar/line is capped by the axis.
+                        val aboveScale = focusPoint.value > axisMax
+                        "Peak ${if (aboveScale) "↑ " else ""}" +
+                            "${CurrencyFormatter.formatCurrencyWhole(focusPoint.value.toBigDecimal(), currency)}" +
+                            " · ${focusPoint.tooltipLabel}"
+                    } else {
+                        focusPoint.tooltipLabel
                     },
                     fontSize = 11.sp,
                     color = if (selected == null) palette.textSecondary else palette.textPrimary,
@@ -173,29 +218,72 @@ fun TimeSeriesChart(
                 .fillMaxWidth()
                 .height(height)
                 .pointerInput(series) {
-                    detectTapGestures { offset ->
+                    val count = axisSeries.points.size
+
+                    fun selectAt(x: Float) {
                         val left = yAxisWidth.toPx()
                         val right = size.width - rightPadding.toPx()
-                        if (size.width <= left || offset.x < left || offset.x > right) {
+                        if (size.width <= left || x < left || x > right) {
                             selected = null
-                            return@detectTapGestures
+                            return
                         }
-                        val count = axisSeries.points.size
                         val step = if (count <= 1) 1f else (right - left) / (count - 1)
                         val index = if (count <= 1) 0
-                        else ((offset.x - left) / step).roundToInt().coerceIn(0, count - 1)
-                        selected = index
-                        onPointSelected?.invoke(index)
+                        else ((x - left) / step).roundToInt().coerceIn(0, count - 1)
+                        if (selected != index) {
+                            selected = index
+                            onPointSelected?.invoke(index)
+                        }
+                    }
+
+                    // Scrub horizontally to slide through buckets. Vertical movement is left
+                    // unconsumed so a swipe over the chart still scrolls the screen.
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var horizontal = false
+                        var vertical = false
+                        var travelX = 0f
+                        var travelY = 0f
+                        var latestX = down.position.x
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            latestX = change.position.x
+
+                            if (!change.pressed) {
+                                // A plain tap still selects; drags were tracked as they moved.
+                                if (!horizontal && !vertical) selectAt(latestX)
+                                break
+                            }
+
+                            val delta = change.positionChange()
+                            travelX += delta.x
+                            travelY += delta.y
+
+                            if (!horizontal && !vertical) {
+                                val slop = viewConfiguration.touchSlop
+                                when {
+                                    abs(travelX) > slop && abs(travelX) > abs(travelY) -> horizontal = true
+                                    abs(travelY) > slop -> vertical = true
+                                }
+                            }
+
+                            if (horizontal) {
+                                change.consume()
+                                selectAt(change.position.x)
+                            }
+                        }
                     }
                 },
         ) {
             drawSeries(
                 series = usable,
                 axisPoints = axisSeries.points,
-                maxValue = maxValue,
+                axisMax = axisMax,
                 spikes = spikes,
                 selected = selected,
-                progress = animatedProgress,
+                ratios = drawnRatios,
                 palette = palette,
                 textMeasurer = textMeasurer,
                 currency = currency,
@@ -249,7 +337,10 @@ fun TimeSeriesChart(
                             modifier = Modifier.weight(1f),
                         )
                         Text(
-                            text = formatAxisMoney(point.value, currency),
+                            text = CurrencyFormatter.formatCurrencyWhole(
+                                point.value.toBigDecimal(),
+                                currency,
+                            ),
                             style = ChartNumberStyle.copy(fontSize = 12.sp, color = palette.textPrimary),
                             maxLines = 1,
                         )
@@ -321,6 +412,29 @@ private fun detectSpikes(values: List<Double>): Set<Int> {
         .toSet()
 }
 
+/**
+ * A single spike can push the axis so high that every ordinary bucket looks flat. Reuse the
+ * median×3 outlier rule from [detectSpikes] to find the largest in-scale bucket, keep the axis
+ * there and flag the rest above the plot. Falls back to the true maximum when there is too
+ * little data to judge, or when nothing actually exceeds the typical range.
+ */
+private fun cappedAxisMax(series: List<TimeSeriesSeries>): Double {
+    val values = series.flatMap { entry -> entry.points.map { it.value } }
+    val rawMax = values.maxOrNull() ?: 0.0
+    val positive = values.filter { it > 0.0 }
+    if (positive.size < 4) return niceCeiling(rawMax)
+
+    val median = positive.sorted()[positive.size / 2]
+    val threshold = if (median > 0.0) median * 3.0 else positive.average() * 3.0
+    if (threshold <= 0.0) return niceCeiling(rawMax)
+
+    val typicalMax = values.filter { it <= threshold }.maxOrNull() ?: return niceCeiling(rawMax)
+    if (typicalMax <= 0.0) return niceCeiling(rawMax)
+
+    val capped = niceCeiling(typicalMax)
+    return if (capped < rawMax) capped else niceCeiling(rawMax)
+}
+
 /** Rounds a maximum up to 1, 2, 2.5 or 5 × 10ⁿ so axis labels stay short and legible. */
 private fun niceCeiling(rawMax: Double): Double {
     val value = rawMax.coerceAtLeast(1.0)
@@ -339,10 +453,10 @@ private fun niceCeiling(rawMax: Double): Double {
 private fun DrawScope.drawSeries(
     series: List<TimeSeriesSeries>,
     axisPoints: List<TimePoint>,
-    maxValue: Double,
+    axisMax: Double,
     spikes: Map<String, Set<Int>>,
     selected: Int?,
-    progress: Float,
+    ratios: List<List<Float>>,
     palette: ChartPalette,
     textMeasurer: TextMeasurer,
     currency: String,
@@ -354,8 +468,7 @@ private fun DrawScope.drawSeries(
     val plotWidth = (right - left).coerceAtLeast(1f)
     val plotHeight = (bottom - top).coerceAtLeast(1f)
 
-    fun yFor(value: Double): Float =
-        bottom - (value / maxValue).coerceIn(0.0, 1.0).toFloat() * plotHeight
+    fun yFor(ratio: Float): Float = bottom - ratio * plotHeight
 
     // ── Grid + y-axis ────────────────────────────────────────────────────────
     val labelStyle = TextStyle(fontSize = 9.sp, color = palette.textSecondary)
@@ -370,7 +483,7 @@ private fun DrawScope.drawSeries(
             strokeWidth = 1f,
             pathEffect = dash,
         )
-        val text = formatAxisMoney(maxValue * fraction, currency)
+        val text = formatAxisMoney(axisMax * fraction, currency)
         val measured = textMeasurer.measure(text, labelStyle)
         drawText(
             textLayoutResult = measured,
@@ -385,43 +498,48 @@ private fun DrawScope.drawSeries(
     val barCount = barSeries.size.coerceAtLeast(1)
     val slot = if (axisPoints.isEmpty()) plotWidth else plotWidth / axisPoints.size
 
-    series.forEach { entry ->
+    series.forEachIndexed { seriesIndex, entry ->
         val count = entry.points.size
-        if (count == 0) return@forEach
 
         if (entry.style == TimeSeriesStyle.BAR) {
             val groupWidth = slot * 0.62f
             val barWidth = (groupWidth / barCount).coerceAtMost(18.dp.toPx())
             val barIndex = barSeries.indexOf(entry)
             entry.points.forEachIndexed { index, point ->
-                val barHeight = (point.value / maxValue).coerceIn(0.0, 1.0).toFloat() * plotHeight * progress
+                val barHeight = ratios[seriesIndex][index] * plotHeight
                 if (barHeight <= 0f) return@forEachIndexed
                 val groupStart = left + slot * index + (slot - groupWidth) / 2f
                 val centerX = groupStart + groupWidth * (barIndex + 0.5f) / barCount
+                val barColor = point.highlightColor ?: if (index == selected) {
+                    entry.color
+                } else {
+                    entry.color.copy(alpha = entry.color.alpha * 0.72f)
+                }
                 drawRoundRect(
-                    color = if (index == selected) entry.color else entry.color.copy(alpha = 0.72f),
+                    color = barColor,
                     topLeft = Offset(centerX - barWidth / 2f, bottom - barHeight),
                     size = Size(barWidth, barHeight),
                     cornerRadius = CornerRadius(barWidth / 2.4f, barWidth / 2.4f),
                 )
+                if (point.value > axisMax) drawCappedMarker(point.highlightColor ?: entry.color, centerX, top)
             }
         } else {
             val step = if (count <= 1) 0f else plotWidth / (count - 1)
-            val offsets = entry.points.mapIndexed { index, point ->
-                Offset(left + step * index, yFor(point.value))
+            val offsets = ratios[seriesIndex].mapIndexed { index, ratio ->
+                Offset(left + step * index, yFor(ratio))
             }
             if (offsets.size == 1) {
                 drawCircle(color = entry.color, radius = 4.dp.toPx(), center = offsets.first())
             } else {
                 val (linePath, fillPath) = buildPaths(offsets, bottom)
-                clipRect(right = left + plotWidth * progress) {
+                run {
                     if (entry.filled) {
                         drawPath(
                             path = fillPath,
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    entry.color.copy(alpha = 0.30f),
-                                    entry.color.copy(alpha = 0.06f),
+                                    entry.color.copy(alpha = entry.color.alpha * 0.30f),
+                                    entry.color.copy(alpha = entry.color.alpha * 0.06f),
                                     Color.Transparent,
                                 ),
                                 startY = top,
@@ -437,11 +555,17 @@ private fun DrawScope.drawSeries(
                 }
             }
 
-            // Outlier markers: a hollow ring keeps them visible on top of the line.
-            spikes[entry.name].orEmpty().forEach { index ->
-                val center = offsets.getOrNull(index) ?: return@forEach
-                drawCircle(color = entry.color.copy(alpha = 0.22f), radius = 6.dp.toPx(), center = center)
-                drawCircle(color = entry.color, radius = 3.dp.toPx(), center = center)
+            val outliers = spikes[entry.name].orEmpty()
+            entry.points.forEachIndexed { index, point ->
+                val color = point.highlightColor ?: entry.color
+                val center = offsets[index]
+                when {
+                    point.value > axisMax -> drawCappedMarker(color, center.x, top)
+                    point.highlightColor != null || index in outliers -> {
+                        drawCircle(color = color.copy(alpha = 0.22f), radius = 6.dp.toPx(), center = center)
+                        drawCircle(color = color, radius = 3.dp.toPx(), center = center)
+                    }
+                }
             }
         }
     }
@@ -459,15 +583,29 @@ private fun DrawScope.drawSeries(
             end = Offset(x, bottom),
             strokeWidth = 1f,
         )
-        series.forEach { entry ->
-            val point = entry.points.getOrNull(index) ?: return@forEach
+        series.forEachIndexed { seriesIndex, entry ->
+            val point = entry.points.getOrNull(index) ?: return@forEachIndexed
             val step = if (entry.points.size > 1) plotWidth / (entry.points.size - 1) else 0f
             val pointX = left + step * index
-            val pointY = yFor(point.value)
+            val pointY = yFor(ratios[seriesIndex][index])
             drawCircle(color = palette.cardElevated, radius = 5.dp.toPx(), center = Offset(pointX, pointY))
-            drawCircle(color = entry.color, radius = 3.2f.dp.toPx(), center = Offset(pointX, pointY))
+            drawCircle(color = point.highlightColor ?: entry.color, radius = 3.2.dp.toPx(), center = Offset(pointX, pointY))
         }
     }
+}
+
+/** A small caret above the plot marks a bucket whose value exceeds the visible axis. */
+private fun DrawScope.drawCappedMarker(color: Color, x: Float, top: Float) {
+    val halfWidth = 3.5.dp.toPx()
+    val height = 6.dp.toPx()
+    val base = top - 1.dp.toPx()
+    val marker = Path().apply {
+        moveTo(x, base - height)
+        lineTo(x - halfWidth, base)
+        lineTo(x + halfWidth, base)
+        close()
+    }
+    drawPath(marker, color)
 }
 
 /** Monotone-ish cubic path plus its filled mirror, clamped to the plot area. */

@@ -13,7 +13,7 @@ import com.spendly.tracker.MainActivity
 import com.spendly.tracker.SpendlyApplication
 import com.spendly.tracker.R
 import com.spendly.tracker.data.manager.SmsTransactionProcessor
-import com.spendly.tracker.utils.MerchantNameNormalizer
+import com.spendly.tracker.data.manager.TaughtMessageBooker
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -34,6 +34,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
     interface SmsBroadcastReceiverEntryPoint {
         fun smsTransactionProcessor(): SmsTransactionProcessor
         fun transactionRepository(): com.spendly.tracker.data.repository.TransactionRepository
+        fun taughtMessageBooker(): TaughtMessageBooker
     }
 
     companion object {
@@ -107,43 +108,65 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
 
             if (result.success && result.transactionId != null) {
                 Log.d(TAG, "Transaction saved with ID: ${result.transactionId}")
-
-                if (!isAppInForeground(context)) {
-                    val parsedTransaction = com.spendly.parser.core.bank.BankParserFactory
-                        .parse(body, sender, timestamp)
-
-                    if (parsedTransaction != null) {
-                        val entryPoint = EntryPointAccessors.fromApplication(
-                            context.applicationContext,
-                            SmsBroadcastReceiverEntryPoint::class.java
-                        )
-                        val repository = entryPoint.transactionRepository()
-                        val savedTransaction = repository.getTransactionById(result.transactionId)
-
-                        showTransactionNotification(
-                            context = context,
-                            transactionId = result.transactionId,
-                            amount = parsedTransaction.amount.toString(),
-                            // Use the SAVED row's merchant (already case-normalized and
-                            // alias-/rule-resolved) — not a re-parse of the raw SMS text.
-                            merchant = savedTransaction?.merchantName
-                                ?: parsedTransaction.merchant?.let {
-                                    MerchantNameNormalizer.normalize(it)
-                                }
-                                ?: "Unknown",
-                            type = parsedTransaction.type.name,
-                            bankName = parsedTransaction.bankName ?: "Bank",
-                            category = savedTransaction?.category ?: "Others",
-                            repository = repository,
-                        )
-                    }
-                }
+                announceSaved(context, result.transactionId)
             } else {
                 Log.d(TAG, "Transaction not saved: ${result.reason}")
+                // A taught sender the user switched automatic adding on for: book it on its own
+                // through the same path, then announce it like any other saved transaction.
+                val added = autoAddTaught(context, sender, body, timestamp)
+                if (added?.success == true && added.transactionId != null) {
+                    Log.d(TAG, "Taught message saved with ID: ${added.transactionId}")
+                    announceSaved(context, added.transactionId)
+                }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error processing SMS", e)
         }
+    }
+
+    /**
+     * A message a taught template reads, from a sender the user switched automatic adding on for.
+     * Null means it stays a suggestion (or was already handled); the switch, template and
+     * duplicate checks all live in [TaughtMessageBooker.autoAdd].
+     */
+    private suspend fun autoAddTaught(
+        context: Context,
+        sender: String,
+        body: String,
+        timestamp: Long,
+    ): SmsTransactionProcessor.ProcessingResult? = try {
+        val booker = EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            SmsBroadcastReceiverEntryPoint::class.java
+        ).taughtMessageBooker()
+        booker.autoAdd(sender, body, timestamp)
+    } catch (e: Exception) {
+        Log.e(TAG, "Couldn't auto-add a taught message", e)
+        null
+    }
+
+    /** The notification that follows a saved transaction, whatever path booked it. */
+    private suspend fun announceSaved(context: Context, transactionId: Long) {
+        if (isAppInForeground(context)) return
+
+        val entryPoint = EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            SmsBroadcastReceiverEntryPoint::class.java
+        )
+        val repository = entryPoint.transactionRepository()
+        val savedTransaction = repository.getTransactionById(transactionId) ?: return
+
+        showTransactionNotification(
+            context = context,
+            transactionId = transactionId,
+            amount = savedTransaction.amount.toString(),
+            // The SAVED row's merchant (already case-normalized and alias-/rule-resolved).
+            merchant = savedTransaction.merchantName,
+            type = savedTransaction.transactionType.name,
+            bankName = savedTransaction.bankName ?: "Bank",
+            category = savedTransaction.category,
+            repository = repository,
+        )
     }
 
     private fun isAppInForeground(context: Context): Boolean {

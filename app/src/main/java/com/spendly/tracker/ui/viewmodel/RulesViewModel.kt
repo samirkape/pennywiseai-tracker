@@ -2,6 +2,8 @@ package com.spendly.tracker.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.spendly.tracker.data.database.entity.TransactionEntity
+import com.spendly.tracker.data.repository.TransactionRepository
 import com.spendly.tracker.domain.model.rule.TransactionRule
 import com.spendly.tracker.domain.repository.RuleRepository
 import com.spendly.tracker.domain.service.RuleTemplateService
@@ -10,6 +12,7 @@ import com.spendly.tracker.domain.usecase.BatchApplyResult
 import com.spendly.tracker.domain.usecase.DryRunResult
 import com.spendly.tracker.domain.usecase.InitializeRuleTemplatesUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -19,8 +22,19 @@ class RulesViewModel @Inject constructor(
     private val ruleRepository: RuleRepository,
     private val ruleTemplateService: RuleTemplateService,
     private val initializeRuleTemplatesUseCase: InitializeRuleTemplatesUseCase,
-    private val applyRulesToPastTransactionsUseCase: ApplyRulesToPastTransactionsUseCase
+    private val applyRulesToPastTransactionsUseCase: ApplyRulesToPastTransactionsUseCase,
+    private val transactionRepository: TransactionRepository,
 ) : ViewModel() {
+
+    sealed interface EditorSaveState {
+        data object Idle : EditorSaveState
+        data object Saving : EditorSaveState
+        data class Saved(val ruleId: String) : EditorSaveState
+        data object Failed : EditorSaveState
+    }
+
+    private val _editorSaveState = MutableStateFlow<EditorSaveState>(EditorSaveState.Idle)
+    val editorSaveState = _editorSaveState.asStateFlow()
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -71,12 +85,23 @@ class RulesViewModel @Inject constructor(
         }
     }
 
+    fun ruleSourceTransaction(transactionId: Long): Flow<Result<TransactionEntity?>> = flow {
+        val transaction = transactionRepository.getTransactionById(transactionId)
+        emit(Result.success(transaction?.takeUnless { it.isDeleted }))
+    }.catch { emit(Result.failure(it)) }
+
     fun createRule(rule: TransactionRule) {
+        val currentState = _editorSaveState.value
+        if (currentState == EditorSaveState.Saving || currentState is EditorSaveState.Saved) return
+        _editorSaveState.value = EditorSaveState.Saving
         viewModelScope.launch {
             try {
                 ruleRepository.insertRule(rule)
+                _editorSaveState.value = EditorSaveState.Saved(rule.id)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                e.printStackTrace()
+                _editorSaveState.value = EditorSaveState.Failed
             }
         }
     }

@@ -214,6 +214,31 @@ object DateRangeUtils {
         return findContainingCustomDomPeriod(today, startDay, fixedEndDayOfMonth)
     }
 
+    /** Moves between budget periods using the nominal month of the current cycle as the anchor. */
+    internal fun budgetPeriodRangeForOffset(
+        today: LocalDate,
+        periodsBack: Long,
+        startDay: Int,
+        useFixedEndDay: Boolean,
+        fixedEndDayOfMonth: Int,
+        overrides: Map<String, Int>,
+        adjustment: SalaryDayAdjustment
+    ): Pair<LocalDate, LocalDate> {
+        if (useFixedEndDay) {
+            val current = findContainingCustomDomPeriod(today, startDay, fixedEndDayOfMonth)
+            return customDomPeriodStartingInMonth(
+                YearMonth.from(current.first).minusMonths(periodsBack), startDay, fixedEndDayOfMonth
+            )
+        }
+
+        // A weekend adjustment can put a nominal month's payday in either adjacent month.
+        val calendarMonth = YearMonth.from(today)
+        val activeMonth = (1L downTo -2L).asSequence()
+            .map(calendarMonth::plusMonths)
+            .first { !financialMonthStartFor(it, startDay, overrides, adjustment).isAfter(today) }
+        return financialMonthRangeFor(activeMonth.minusMonths(periodsBack), startDay, overrides, adjustment)
+    }
+
     /**
      * The last [periods] pay periods ending on [endDate].
      *

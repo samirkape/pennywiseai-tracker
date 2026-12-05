@@ -49,5 +49,10 @@ data class DataQualityReport(
     /** Rows that carry no amount and were therefore left out of the figures. */
     val zeroAmountTransactions: Int = 0,
     /** Month and category rows left out of the monthly category breakdown. */
-    val monthlyCategoryRowsOmitted: Int = 0
+    val monthlyCategoryRowsOmitted: Int = 0,
+    /**
+     * Spending rows whose nature could not be inferred. A marketplace order is
+     * the common case: the platform does not say whether the item was essential.
+     */
+    val unknownSpendingNatureCount: Int = 0
 )

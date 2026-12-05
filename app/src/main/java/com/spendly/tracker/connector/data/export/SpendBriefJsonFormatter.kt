@@ -30,7 +30,7 @@ object SpendBriefJsonFormatter {
         generatedAt: LocalDateTime = LocalDateTime.now()
     ): String = buildJsonObject {
         put("format", "spendly-spending-brief")
-        put("version", 2)
+        put("version", 3)
         put("generated_at", generatedAt.format(TIMESTAMP))
         put("currency", analysis.currency)
         putJsonObject("period") {
@@ -65,8 +65,55 @@ object SpendBriefJsonFormatter {
                             category.shareOfNetSpendingPercent
                         )
                         put("transactions", category.transactionCount)
-                        put("essentiality", category.essentiality.label)
+                        put("nature", category.nature.label)
+                        put("flexibility", category.flexibility.label)
+                        put("beneficiary", category.beneficiary.label)
+                        put("recurrence", category.recurrence.label)
                         put("behaviour", category.behaviour.label)
+                    }
+                )
+            }
+        }
+        putJsonArray("by_spending_nature") {
+            analysis.natureTotals.forEach { nature ->
+                add(
+                    buildJsonObject {
+                        put("nature", nature.nature.label)
+                        money("net_expense", nature.netExpense)
+                        put("transactions", nature.transactionCount)
+                    }
+                )
+            }
+        }
+        putJsonArray("by_flexibility") {
+            analysis.flexibilityTotals.forEach { flexibility ->
+                add(
+                    buildJsonObject {
+                        put("flexibility", flexibility.flexibility.label)
+                        money("net_expense", flexibility.netExpense)
+                        put("transactions", flexibility.transactionCount)
+                    }
+                )
+            }
+        }
+        putJsonArray("by_beneficiary") {
+            analysis.beneficiaryTotals.forEach { beneficiary ->
+                add(
+                    buildJsonObject {
+                        put("beneficiary", beneficiary.beneficiary.label)
+                        money("net_expense", beneficiary.netExpense)
+                        put("transactions", beneficiary.transactionCount)
+                    }
+                )
+            }
+        }
+        putJsonArray("by_recurrence") {
+            analysis.recurrenceTotals.forEach { recurrence ->
+                add(
+                    buildJsonObject {
+                        put("recurrence", recurrence.recurrence.label)
+                        money("net_expense", recurrence.netExpense)
+                        put("transactions", recurrence.transactionCount)
                     }
                 )
             }
@@ -176,7 +223,14 @@ object SpendBriefJsonFormatter {
                 money("recurring_expense_total", health.recurringExpenseTotal)
                 percent("savings_rate_percent", health.savingsRatePercent)
                 percent("essential_spending_ratio_percent", health.essentialRatioPercent)
+                percent("lifestyle_spending_ratio_percent", health.lifestyleRatioPercent)
+                percent("obligation_spending_ratio_percent", health.obligationRatioPercent)
+                percent(
+                    "non_discretionary_spending_ratio_percent",
+                    health.nonDiscretionaryRatioPercent
+                )
                 percent("discretionary_spending_ratio_percent", health.discretionaryRatioPercent)
+                percent("one_off_spending_ratio_percent", health.irregularSpendPercent)
                 percent("fixed_expense_ratio_percent", health.fixedRatioPercent)
                 percent("investment_rate_percent", health.investmentRatePercent)
                 percent(
@@ -223,6 +277,10 @@ object SpendBriefJsonFormatter {
                 "transactions_with_unknown_payment_method",
                 analysis.dataQuality.unknownPaymentMethodCount
             )
+            put(
+                "transactions_with_unknown_spending_nature",
+                analysis.dataQuality.unknownSpendingNatureCount
+            )
             put("transactions_missing_merchant", analysis.dataQuality.missingMerchantCount)
             money(
                 "summary_to_transactions_difference",
@@ -257,7 +315,10 @@ object SpendBriefJsonFormatter {
                         text("tag", row.tag)
                         text("linked_transaction_id", row.linkedTransactionId)
                         text("notes", row.notes)
-                        put("essentiality", row.essentiality.label)
+                        put("nature", row.spendingNature.label)
+                        put("flexibility", row.flexibility.label)
+                        put("beneficiary", row.beneficiary.label)
+                        put("recurrence", row.recurrence.label)
                         put("behaviour", row.behaviour.label)
                         text("refund_kind", row.refundKind?.label)
                         text("refund_status", row.refundMatchStatus?.label)

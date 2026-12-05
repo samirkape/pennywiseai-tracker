@@ -12,6 +12,10 @@ import com.spendly.tracker.data.database.entity.SubscriptionState
 import com.spendly.tracker.data.database.entity.LoanDirection
 import com.spendly.tracker.data.database.entity.LoanStatus
 import com.spendly.tracker.data.database.entity.TransactionType
+import com.spendly.tracker.domain.model.Beneficiary
+import com.spendly.tracker.domain.model.Recurrence
+import com.spendly.tracker.domain.model.SpendingFlexibility
+import com.spendly.tracker.domain.model.SpendingNature
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -165,4 +169,34 @@ class Converters {
 
     @TypeConverter
     fun toContributionSource(value: String): ContributionSource = ContributionSource.valueOf(value)
+
+    // Classification overrides are nullable: null means "use the inferred value".
+
+    @TypeConverter
+    fun fromSpendingNature(value: SpendingNature?): String? = value?.name
+
+    @TypeConverter
+    fun toSpendingNature(value: String?): SpendingNature? =
+        value?.let { SpendingNature.valueOf(it) }
+
+    @TypeConverter
+    fun fromSpendingFlexibility(value: SpendingFlexibility?): String? = value?.name
+
+    @TypeConverter
+    fun toSpendingFlexibility(value: String?): SpendingFlexibility? =
+        value?.let { SpendingFlexibility.valueOf(it) }
+
+    @TypeConverter
+    fun fromBeneficiary(value: Beneficiary?): String? = value?.name
+
+    @TypeConverter
+    fun toBeneficiary(value: String?): Beneficiary? =
+        value?.let { Beneficiary.valueOf(it) }
+
+    @TypeConverter
+    fun fromRecurrence(value: Recurrence?): String? = value?.name
+
+    @TypeConverter
+    fun toRecurrence(value: String?): Recurrence? =
+        value?.let { Recurrence.valueOf(it) }
 }

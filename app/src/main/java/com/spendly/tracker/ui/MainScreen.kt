@@ -1,10 +1,8 @@
 package com.spendly.tracker.ui
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.background
-import com.spendly.tracker.ui.components.BannerAdView
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -36,6 +33,8 @@ import androidx.navigation.navArgument
 import com.spendly.tracker.data.contacts.LocalMerchantDisplay
 import com.spendly.tracker.data.contacts.displayMerchantName
 import com.spendly.tracker.presentation.home.HomeScreen
+import com.spendly.tracker.presentation.common.TimePeriod
+import com.spendly.tracker.presentation.common.TransactionTypeFilter
 import com.spendly.tracker.presentation.subscriptions.SubscriptionsScreen
 import com.spendly.tracker.presentation.transactions.TransactionsScreen
 import com.spendly.tracker.navigation.QuickCategorize
@@ -44,6 +43,13 @@ import com.spendly.tracker.ui.components.SpendlyBottomNavigation
 import com.spendly.tracker.ui.components.SpendlyNavigationRail
 import com.spendly.tracker.ui.components.SpotlightTutorial
 import com.spendly.tracker.ui.components.WhatsNewDialog
+import com.spendly.tracker.ui.screens.analytics.CategoryAnalyticsScreen
+import com.spendly.tracker.ui.screens.savings.SavingsScreen
+import com.spendly.tracker.ui.screens.savings.SavingsTrendsScreen
+import com.spendly.tracker.ui.screens.savings.SavingsGoalScreen
+import com.spendly.tracker.ui.screens.savings.SavingsGoalPage
+import com.spendly.tracker.ui.screens.savings.SavingsGoalChildScreen
+import com.spendly.tracker.ui.screens.savings.SavingsGoalEditScreen
 import com.spendly.tracker.ui.screens.settings.AppearanceScreen
 import com.spendly.tracker.ui.screens.chat.ChatScreen
 import com.spendly.tracker.ui.screens.settings.SettingsScreen
@@ -53,11 +59,31 @@ import com.spendly.tracker.ui.viewmodel.MainViewModel
 import com.spendly.tracker.ui.viewmodel.ThemeViewModel
 import com.spendly.tracker.ui.viewmodel.SpotlightViewModel
 import com.spendly.tracker.ui.viewmodel.DailyReviewViewModel
+import com.spendly.tracker.navigation.navigateToCreateSmartRule
 import com.spendly.tracker.navigation.safePopBackStack
 import com.spendly.tracker.core.Constants
+import com.spendly.tracker.ui.effects.pageEnter
+import com.spendly.tracker.ui.effects.pageExit
+import com.spendly.tracker.ui.effects.pageSlideOffset
+import com.spendly.tracker.ui.theme.Dimensions
 import com.spendly.tracker.ui.utils.adaptiveMaxWidth
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import java.net.URLDecoder
+import java.net.URLEncoder
+
+private fun encodeNavigationFilter(value: String): String {
+    // Keep form encoding intact through Navigation's URI decoding, including its null sentinel.
+    val filter = if (value == "null") "%6Eull" else URLEncoder.encode(value, "UTF-8")
+    return Uri.encode(filter)
+}
+
+private val mainTabs = setOf(
+    Constants.Routes.HOME,
+    Constants.Routes.BUDGETS,
+    Constants.Routes.ANALYTICS,
+    Constants.Routes.SETTINGS,
+)
 
 @Composable
 fun MainScreen(
@@ -90,7 +116,6 @@ fun MainScreen(
 
     // What's New dialog state
     val whatsNewVersion by mainViewModel.whatsNewVersion.collectAsState()
-    val isPremium by mainViewModel.isPremium.collectAsState()
 
     // End-of-day review prompt (shown once per evening when today needs categories)
     val dailyReviewPrompt by dailyReviewViewModel.prompt.collectAsState()
@@ -122,13 +147,9 @@ fun MainScreen(
     // Haze state for blur effects
     val hazeState = remember { HazeState() }
 
-    val isBottomNavTabRoute = baseRoute in setOf(
-        Constants.Routes.HOME,
-        Constants.Routes.BUDGETS,
-        Constants.Routes.ANALYTICS,
-        Constants.Routes.SETTINGS,
-    )
+    val isBottomNavTabRoute = baseRoute in mainTabs
     val isHomeScreen = baseRoute == Constants.Routes.HOME
+    val pageOffset = pageSlideOffset()
 
     // Back from a bottom tab other than Home switches to Home (avoids stack overlap).
     // Pushed routes (transactions, chat, etc.) use normal pop via system back.
@@ -259,10 +280,23 @@ fun MainScreen(
                 .fillMaxWidth()
                 .fillMaxHeight()
                 .hazeSource(hazeState),
-            enterTransition = { EnterTransition.None },
-            exitTransition = { ExitTransition.None },
-            popEnterTransition = { EnterTransition.None },
-            popExitTransition = { ExitTransition.None }
+            enterTransition = {
+                if (initialState.destination.route in mainTabs && targetState.destination.route in mainTabs) {
+                    pageEnter(0, Dimensions.Animation.quick)
+                } else pageEnter(pageOffset)
+            },
+            exitTransition = {
+                val betweenTabs = initialState.destination.route in mainTabs && targetState.destination.route in mainTabs
+                pageExit(if (betweenTabs) 0 else -pageOffset / 2)
+            },
+            popEnterTransition = {
+                val betweenTabs = initialState.destination.route in mainTabs && targetState.destination.route in mainTabs
+                pageEnter(if (betweenTabs) 0 else -pageOffset / 2, Dimensions.Animation.quick)
+            },
+            popExitTransition = {
+                val betweenTabs = initialState.destination.route in mainTabs && targetState.destination.route in mainTabs
+                pageExit(if (betweenTabs) 0 else pageOffset)
+            },
         ) {
             composable(Constants.Routes.HOME) {
                 val homeViewModel: com.spendly.tracker.presentation.home.HomeViewModel = hiltViewModel()
@@ -274,6 +308,12 @@ fun MainScreen(
                     viewModel = homeViewModel,
                     navController = rootNavController ?: navController,
                     blurEffects = themeState.blurEffectsEnabled,
+                    onOpenPlannedPurchases = {
+                        navController.navigate(Constants.Routes.PLANNED_PURCHASES) { launchSingleTop = true }
+                    },
+                    onAddPlannedPurchase = {
+                        navController.navigate("${Constants.Routes.PLANNED_PURCHASES}?add=true") { launchSingleTop = true }
+                    },
                     onNavigateToPayPeriodSettings = {
                         rootNavController?.navigate(
                             com.spendly.tracker.navigation.PayPeriodSettings
@@ -368,6 +408,7 @@ fun MainScreen(
                             com.spendly.tracker.navigation.AddTransaction()
                         ) { launchSingleTop = true }
                     },
+                    onCreateSmartRule = rootNavController?.let { it::navigateToCreateSmartRule },
                     onTransactionClick = { transactionId ->
                         rootNavController?.navigate(
                             com.spendly.tracker.navigation.TransactionDetail(transactionId)
@@ -501,6 +542,7 @@ fun MainScreen(
                     onNavigateBack = {
                         navController.safePopBackStack()
                     },
+                    onCreateSmartRule = rootNavController?.let { it::navigateToCreateSmartRule },
                     onTransactionClick = { transactionId ->
                         rootNavController?.navigate(
                             com.spendly.tracker.navigation.TransactionDetail(transactionId)
@@ -519,50 +561,39 @@ fun MainScreen(
                 )
             }
 
-            composable("subscriptions") {
-                SubscriptionsScreen(
-                    onNavigateBack = {
-                        if (navController.currentBackStackEntry?.lifecycle?.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) {
-                            if (!navController.popBackStack()) {
+            // Both Home shortcuts open the same screen with the relevant filter selected.
+            listOf("subscriptions" to false, "prepaid_expenses" to true).forEach { (route, startOnPrepaid) ->
+                composable(route) {
+                    SubscriptionsScreen(
+                        startOnPrepaid = startOnPrepaid,
+                        onNavigateBack = {
+                            if (navController.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED &&
+                                !navController.popBackStack()
+                            ) {
                                 navController.navigate(Constants.Routes.HOME) {
-                                    popUpTo(navController.graph.startDestinationId) {
-                                        saveState = true
-                                    }
+                                    popUpTo(navController.graph.startDestinationId) { saveState = true }
                                     launchSingleTop = true
                                     restoreState = true
                                 }
                             }
+                        },
+                        onAddSubscriptionClick = {
+                            rootNavController?.navigate(
+                                com.spendly.tracker.navigation.AddTransaction(initialTab = 1)
+                            ) { launchSingleTop = true }
+                        },
+                        onAddPrepaidClick = {
+                            rootNavController?.navigate(
+                                com.spendly.tracker.navigation.AddTransaction(initialTab = 2)
+                            ) { launchSingleTop = true }
+                        },
+                        onOpenPrepaidPlan = {
+                            rootNavController?.navigate(
+                                com.spendly.tracker.navigation.PrepaidPlan(it)
+                            ) { launchSingleTop = true }
                         }
-                    },
-                    onAddSubscriptionClick = {
-                        rootNavController?.navigate(
-                            com.spendly.tracker.navigation.AddTransaction()
-                        ) { launchSingleTop = true }
-                    }
-                )
-            }
-
-            composable("prepaid_expenses") {
-                com.spendly.tracker.presentation.prepaid.PrepaidExpensesScreen(
-                    onAddPrepaidClick = {
-                        rootNavController?.navigate(
-                            com.spendly.tracker.navigation.AddTransaction(initialTab = 2)
-                        ) { launchSingleTop = true }
-                    },
-                    onNavigateBack = {
-                        if (navController.currentBackStackEntry?.lifecycle?.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) {
-                            if (!navController.popBackStack()) {
-                                navController.navigate(Constants.Routes.HOME) {
-                                    popUpTo(navController.graph.startDestinationId) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            }
-                        }
-                    }
-                )
+                    )
+                }
             }
 
             composable(Constants.Routes.ANALYTICS) {
@@ -665,14 +696,114 @@ fun MainScreen(
                             launchSingleTop = true
                         }
                     },
+                    onNavigateToCategoryAnalytics = { category ->
+                        navController.navigate("${Constants.Routes.CATEGORY_ANALYTICS}/${encodeNavigationFilter(category)}") {
+                            launchSingleTop = true
+                        }
+                    },
                 )
             }
 
-            composable(Constants.Routes.SAVINGS) {
-                com.spendly.tracker.ui.screens.savings.SavingsScreen(
+            composable(
+                route = "${Constants.Routes.CATEGORY_ANALYTICS}/{category}",
+                arguments = listOf(navArgument("category") { type = NavType.StringType }),
+            ) { entry ->
+                val analyticsEntry = remember(entry) { navController.getBackStackEntry(Constants.Routes.ANALYTICS) }
+                val category = URLDecoder.decode(requireNotNull(entry.arguments?.getString("category")), "UTF-8")
+                CategoryAnalyticsScreen(
+                    category = category,
+                    viewModel = hiltViewModel(analyticsEntry),
                     onNavigateBack = { navController.safePopBackStack() },
-                    openGoalEditor = editSavingsGoal,
-                    onGoalEditorOpened = onEditSavingsGoalHandled,
+                    onNavigateToTransactions = { merchant, range, currency ->
+                        val params = mutableListOf(
+                            "category=${encodeNavigationFilter(category)}",
+                            "period=${TimePeriod.CUSTOM.name}",
+                            "type=${TransactionTypeFilter.EXPENSE.name}",
+                            "currency=${Uri.encode(currency)}",
+                            "startDateEpoch=${range.first.toEpochDay()}",
+                            "endDateEpoch=${range.second.toEpochDay()}",
+                        )
+                        merchant?.let { params.add("merchant=${encodeNavigationFilter(it)}") }
+                        navController.navigate("${Constants.Routes.TRANSACTIONS}?${params.joinToString("&")}") {
+                            launchSingleTop = true
+                        }
+                    },
+                )
+            }
+
+            val savingsRoute = Constants.Routes.SAVINGS
+            val goalRoute = "$savingsRoute/goal"
+            val editorRoute = "$goalRoute/edit"
+            composable(savingsRoute) {
+                LaunchedEffect(editSavingsGoal) {
+                    if (editSavingsGoal) {
+                        navController.navigate(editorRoute) { launchSingleTop = true }
+                        onEditSavingsGoalHandled()
+                    }
+                }
+                SavingsScreen(
+                    onNavigateBack = { navController.safePopBackStack() },
+                    onOpenTrends = { navController.navigate("$savingsRoute/trends") { launchSingleTop = true } },
+                    onOpenGoal = { navController.navigate(goalRoute) { launchSingleTop = true } },
+                    onOpenPlannedPurchases = {
+                        navController.navigate(Constants.Routes.PLANNED_PURCHASES) { launchSingleTop = true }
+                    },
+                    viewModel = hiltViewModel(),
+                )
+            }
+            composable("$savingsRoute/trends") { entry ->
+                val owner = remember(entry) { navController.getBackStackEntry(savingsRoute) }
+                SavingsTrendsScreen({ navController.safePopBackStack() }, hiltViewModel(owner))
+            }
+            composable(goalRoute) { entry ->
+                val owner = remember(entry) { navController.getBackStackEntry(savingsRoute) }
+                SavingsGoalScreen(
+                    onNavigateBack = { navController.safePopBackStack() },
+                    onEdit = { isNew ->
+                        navController.navigate("$editorRoute?new=$isNew") { launchSingleTop = true }
+                    },
+                    onOpenPage = { page ->
+                        navController.navigate("$goalRoute/${page.name.lowercase()}") { launchSingleTop = true }
+                    },
+                    viewModel = hiltViewModel(owner),
+                )
+            }
+            SavingsGoalPage.entries.forEach { page ->
+                composable("$goalRoute/${page.name.lowercase()}") { entry ->
+                    val owner = remember(entry) { navController.getBackStackEntry(savingsRoute) }
+                    SavingsGoalChildScreen(page, { navController.safePopBackStack() }, hiltViewModel(owner))
+                }
+            }
+            composable(
+                route = "$editorRoute?new={new}",
+                arguments = listOf(navArgument("new") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }),
+            ) { entry ->
+                val owner = remember(entry) { navController.getBackStackEntry(savingsRoute) }
+                SavingsGoalEditScreen(
+                    isNew = entry.arguments?.getBoolean("new") == true,
+                    onNavigateBack = { navController.safePopBackStack() },
+                    viewModel = hiltViewModel(owner),
+                )
+            }
+
+            composable(
+                route = "${Constants.Routes.PLANNED_PURCHASES}?add={add}",
+                arguments = listOf(navArgument("add") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }),
+            ) { backStackEntry ->
+                com.spendly.tracker.ui.screens.savings.PlannedPurchasesScreen(
+                    onNavigateBack = { navController.safePopBackStack() },
+                    openAddOnEntry = backStackEntry.arguments?.getBoolean("add") == true,
+                    onRecordPurchase = { id ->
+                        rootNavController?.navigate(com.spendly.tracker.navigation.AddTransaction(plannedPurchaseId = id)) {
+                            launchSingleTop = true
+                        }
+                    },
                 )
             }
 
@@ -829,6 +960,9 @@ fun MainScreen(
 
             composable(Constants.Routes.SETTINGS) {
                 SettingsScreen(
+                    onNavigateToMonthlyReport = {
+                        rootNavController?.navigate(com.spendly.tracker.navigation.MonthlyReport) { launchSingleTop = true }
+                    },
                     themeViewModel = themeViewModel,
                     onNavigateBack = {
                         navController.safePopBackStack()
@@ -968,32 +1102,16 @@ fun MainScreen(
         } // end NavHost
         } // end centered content Box
 
-        // Bottom navigation + banner ad overlay
-        // Column stacks from top to bottom: BannerAdView (top) → SpendlyBottomNavigation (bottom)
-        // aligned to BottomCenter so the nav stays at the very bottom edge
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-        ) {
-            if (Constants.Ads.ENABLED && !isPremium) {
-                BannerAdView(adUnitId = Constants.Ads.HOME_BANNER_UNIT_ID)
-            }
-            if (!useNavigationRail && baseRoute in listOf(
-                    Constants.Routes.HOME,
-                    Constants.Routes.BUDGETS,
-                    Constants.Routes.ANALYTICS,
-                    Constants.Routes.SETTINGS,
-                )
-            ) {
-                SpendlyBottomNavigation(
-                    navController = navController,
-                    currentDestination = navBackStackEntry?.destination,
-                    navBarStyle = themeState.navBarStyle,
-                    blurEffects = themeState.blurEffectsEnabled,
-                    hazeState = hazeState,
-                )
-            }
+        if (!useNavigationRail) {
+            SpendlyBottomNavigation(
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                navController = navController,
+                currentDestination = navBackStackEntry?.destination,
+                navBarStyle = themeState.navBarStyle,
+                blurEffects = themeState.blurEffectsEnabled,
+                hazeState = hazeState,
+                visible = isBottomNavTabRoute,
+            )
         }
 
         // Spotlight Tutorial overlay - outside Scaffold to overlay everything

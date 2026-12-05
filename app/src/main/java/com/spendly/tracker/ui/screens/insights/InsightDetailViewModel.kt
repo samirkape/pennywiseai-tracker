@@ -6,10 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.spendly.tracker.data.database.entity.TransactionEntity
 import com.spendly.tracker.data.database.entity.TransactionType
 import com.spendly.tracker.data.preferences.UserPreferencesRepository
+import com.spendly.tracker.data.repository.SalaryMonthOverrideRepository
 import com.spendly.tracker.data.repository.TransactionRepository
 import com.spendly.tracker.domain.model.InsightType
 import com.spendly.tracker.domain.model.SmartInsight
 import com.spendly.tracker.domain.usecase.ComputeInsightsUseCase
+import com.spendly.tracker.presentation.common.getDateRangeForYearMonth
 import com.spendly.tracker.utils.CurrencyFormatter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +39,7 @@ class InsightDetailViewModel @Inject constructor(
     private val computeInsightsUseCase: ComputeInsightsUseCase,
     private val transactionRepository: TransactionRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
+    private val salaryMonthOverrideRepository: SalaryMonthOverrideRepository,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -64,7 +67,7 @@ class InsightDetailViewModel @Inject constructor(
             } else if (customRange != null) {
                 computeInsightsUseCase.computeForCustomRange(customRange)
             } else {
-                computeInsightsUseCase.computeForMonth(anchorMonth)
+                computeForPayPeriod()
             }
             val insight = insights.firstOrNull { it.id == insightId }
             val feedback = userPreferencesRepository.insightFeedback.first()[insightId]
@@ -97,6 +100,33 @@ class InsightDetailViewModel @Inject constructor(
                 feedback = feedback,
             )
         }
+    }
+
+    private suspend fun computeForPayPeriod(): List<SmartInsight> {
+        val useFinancialMonth = userPreferencesRepository.useFinancialMonth.first()
+        if (!useFinancialMonth) return computeInsightsUseCase.computeForMonth(anchorMonth)
+
+        val monthStartDay = userPreferencesRepository.monthStartDay.first()
+        val overrides = salaryMonthOverrideRepository.overridesMap.first()
+        val useFixedEnd = userPreferencesRepository.useFixedBudgetPeriodEnd.first()
+        val endDay = userPreferencesRepository.budgetPeriodEndDay.first()
+        val adjustment = userPreferencesRepository.salaryDayAdjustment.first()
+
+        fun rangeFor(month: YearMonth) = getDateRangeForYearMonth(
+            yearMonth = month,
+            monthStartDay = monthStartDay,
+            useFinancialMonth = useFinancialMonth,
+            monthStartOverrides = overrides,
+            useFixedBudgetPeriodEnd = useFixedEnd,
+            budgetPeriodEndDay = endDay,
+            salaryDayAdjustment = adjustment,
+        )
+
+        return computeInsightsUseCase.computeForPeriod(
+            anchorMonth = anchorMonth,
+            dateRange = rangeFor(anchorMonth),
+            previousDateRange = rangeFor(anchorMonth.minusMonths(1)),
+        )
     }
 
     /** Loads every transaction in the insight's underlying date range, once, for local filtering. */
@@ -191,7 +221,7 @@ class InsightDetailViewModel @Inject constructor(
             }
             InsightType.MERCHANT_JUMP -> "${insight.title}: ${insight.secondaryText}. These are the merchants you spent the most with this period, ranked by total amount."
             InsightType.PACE -> "At your current daily spending rate, you're projected to reach ${insight.primaryValue} by the end of this period. " +
-                "${insight.secondaryText}. Use this to gauge whether you're on track for the month."
+                "${insight.secondaryText}."
             InsightType.RECURRING_RATIO -> "${insight.secondaryText}. Recurring merchants are places you paid more than once this period — often subscriptions, " +
                 "bills, or regular habits. A high ratio here means less of your spend is discretionary."
             InsightType.SAVINGS_WIN -> "${insight.secondaryText}. Spending less than last period in this category is a genuine win — keep an eye on whether it holds next period too."

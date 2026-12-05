@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last Updated: August 2025**
+**Last Updated: November 2026**
 
 ## Our Commitment to Privacy
 
@@ -61,9 +61,12 @@ Spendly AI does **NOT** use:
 - ❌ Crash reporting services
 - ❌ Advertising networks
 - ❌ Social media SDKs
-- ❌ Payment processors
 
-**Note**: The Google Play Store variant includes Play Services for app updates only. The F-Droid variant has no Google services.
+**Note**: Google Play handles Spendly Plus payments and supplies purchase status and localized pricing to the Play Store build. Spendly does not send your financial transactions or report contents to Google Play. The F-Droid build includes Plus features without Google Play Billing.
+
+## Monthly Report Exports
+
+Spendly creates the PDF on your device and saves it to the location you choose in the Android document picker. It includes the month, selected filter labels, and spending totals by currency and category. Choosing a cloud storage provider or sharing the saved PDF gives the selected provider or recipient access to that file.
 
 ## AI Features
 

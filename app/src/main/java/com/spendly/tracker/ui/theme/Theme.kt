@@ -6,6 +6,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -45,6 +46,13 @@ private val LightColorScheme = lightColorScheme(
     background = md_theme_light_background,
     onBackground = md_theme_light_onBackground,
     surface = md_theme_light_surface,
+    surfaceDim = LightSurfaceContainerHighest,
+    surfaceBright = LightSurface,
+    surfaceContainerLowest = LightSurface,
+    surfaceContainerLow = LightSurfaceContainerLow,
+    surfaceContainer = LightSurfaceContainer,
+    surfaceContainerHigh = LightSurfaceContainerHigh,
+    surfaceContainerHighest = LightSurfaceContainerHighest,
     onSurface = md_theme_light_onSurface,
     surfaceVariant = md_theme_light_surfaceVariant,
     onSurfaceVariant = md_theme_light_onSurfaceVariant,
@@ -77,6 +85,13 @@ private val DarkColorScheme = darkColorScheme(
     background = md_theme_dark_background,
     onBackground = md_theme_dark_onBackground,
     surface = md_theme_dark_surface,
+    surfaceDim = DarkSurface,
+    surfaceBright = DarkSurfaceContainerHighest,
+    surfaceContainerLowest = DarkSurface,
+    surfaceContainerLow = DarkSurfaceContainerLow,
+    surfaceContainer = DarkSurfaceContainer,
+    surfaceContainerHigh = DarkSurfaceContainerHigh,
+    surfaceContainerHighest = DarkSurfaceContainerHighest,
     onSurface = md_theme_dark_onSurface,
     surfaceVariant = md_theme_dark_surfaceVariant,
     onSurfaceVariant = md_theme_dark_onSurfaceVariant,
@@ -94,6 +109,10 @@ private val DarkColorScheme = darkColorScheme(
 // actually on screen, producing a light pastel card on an otherwise dark-themed screen.
 private val ColorScheme.isEffectivelyDark: Boolean
     get() = background.luminance() < 0.5f
+
+@Composable
+fun rememberBadgeColors(token: SpendlyBadgeToken): Pair<Color, Color> =
+    if (MaterialTheme.colorScheme.isEffectivelyDark) token.dark else token.light
 
 // Custom color extensions
 val ColorScheme.success: Color
@@ -147,7 +166,7 @@ val ColorScheme.cardBorder: Color
 @Composable
 fun SpendlyTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     themeStyle: ThemeStyle = ThemeStyle.DYNAMIC,
     accentColor: AccentColor = AccentColor.SURFACE,
     isAmoledMode: Boolean = false,
@@ -156,14 +175,9 @@ fun SpendlyTheme(
     content: @Composable () -> Unit
 ) {
     var colorScheme = when {
-        themeStyle == ThemeStyle.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
         themeStyle == ThemeStyle.BRANDED -> {
             if (darkTheme) getCustomDarkColorScheme(accentColor) else getCustomLightColorScheme(accentColor)
         }
-        // Fallback for older Android without dynamic color support
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)

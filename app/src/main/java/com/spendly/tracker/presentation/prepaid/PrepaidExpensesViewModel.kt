@@ -1,108 +1,116 @@
 package com.spendly.tracker.presentation.prepaid
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.spendly.tracker.data.database.entity.PrepaidExpenseEntity
 import com.spendly.tracker.data.database.entity.TransactionEntity
-import com.spendly.tracker.data.database.entity.TransactionType
 import com.spendly.tracker.data.repository.PrepaidExpenseRepository
 import com.spendly.tracker.data.repository.TransactionRepository
+import com.spendly.tracker.data.repository.canTrackAsPrepaid
+import com.spendly.tracker.domain.model.PrepaidCoverage
+import com.spendly.tracker.domain.model.observePrepaidDate
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import java.time.YearMonth
+import java.time.LocalDate
 import javax.inject.Inject
 
-data class PrepaidExpenseCard(
-    val plan: PrepaidExpenseEntity,
-    val monthsElapsed: Int
-)
-
-data class PrepaidExpensesUiState(
-    val plans: List<PrepaidExpenseCard> = emptyList(),
+internal data class PrepaidExpensesUiState(
+    val plans: List<PrepaidExpenseEntity> = emptyList(),
+    val today: LocalDate = LocalDate.now(),
     val isLoading: Boolean = true
 )
 
 @HiltViewModel
 class PrepaidExpensesViewModel @Inject constructor(
+    private val savedStateHandle: SavedStateHandle,
     private val prepaidExpenseRepository: PrepaidExpenseRepository,
     private val transactionRepository: TransactionRepository
 ) : ViewModel() {
+    internal val uiState = combine(prepaidExpenseRepository.getAllPlans(), observePrepaidDate()) { plans, today ->
+        PrepaidExpensesUiState(plans, today, isLoading = false)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PrepaidExpensesUiState())
 
-    private val _searchQuery = MutableStateFlow("")
-    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+    val searchQuery = savedStateHandle.getStateFlow("query", "")
+    fun updateSearchQuery(query: String) { savedStateHandle["query"] = query }
 
-    /** Expenses that can still be converted into a prepaid plan, filtered by the search query. */
     @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-    val candidates: StateFlow<List<TransactionEntity>> = _searchQuery
+    val candidates: StateFlow<List<TransactionEntity>?> = searchQuery
         .debounce(200)
         .flatMapLatest { query ->
             val source = if (query.isBlank()) transactionRepository.getAllTransactions()
             else transactionRepository.searchTransactions(query.trim())
-            combine(source, prepaidExpenseRepository.getAllPlans()) { list, plans ->
-                val planSourceIds = plans.map { it.sourceTransactionId }.toSet()
-                list.filter {
-                    (it.transactionType == TransactionType.EXPENSE ||
-                        it.transactionType == TransactionType.CREDIT) &&
-                        !it.isExcludedFromTracking &&
-                        !it.isRecurring &&
-                        it.id !in planSourceIds
-                }
-            }
+            combine<List<TransactionEntity>, List<PrepaidExpenseEntity>, List<TransactionEntity>?>(
+                source, prepaidExpenseRepository.getAllPlans()
+            ) { transactions, plans ->
+                val linkedIds = plans.mapTo(mutableSetOf()) { it.sourceTransactionId }
+                transactions.asSequence()
+                    .filter { it.canTrackAsPrepaid() && it.id !in linkedIds }
+                    .sortedByDescending { it.dateTime }
+                    .take(60)
+                    .toList()
+            }.onStart { emit(null) }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0), null)
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val selectedPayment = savedStateHandle.getStateFlow<Long?>("payment", null)
+        .mapLatest { id -> id?.let { transactionRepository.getTransactionById(it) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun selectPayment(payment: TransactionEntity?) {
+        clearError()
+        savedStateHandle["payment"] = payment?.id
+    }
+
+    private val _isSaving = MutableStateFlow(false)
+    val isSaving = _isSaving.asStateFlow()
     private val _errorMessage = MutableStateFlow<String?>(null)
-    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
-
-    fun updateSearchQuery(query: String) { _searchQuery.value = query }
+    val errorMessage = _errorMessage.asStateFlow()
 
     fun clearError() { _errorMessage.value = null }
 
-    fun convertTransaction(transactionId: Long, totalMonths: Int, onDone: () -> Unit) {
+    fun convertTransaction(transactionId: Long, coverage: PrepaidCoverage, onDone: (Long) -> Unit) =
+        save("Couldn’t save the prepaid plan.") {
+            val id = prepaidExpenseRepository.createPlanFromTransaction(transactionId, coverage)
+            selectPayment(null)
+            onDone(id)
+        }
+
+    fun updateCoverage(planId: Long, coverage: PrepaidCoverage, onDone: () -> Unit) =
+        save("Couldn’t save coverage.") {
+            prepaidExpenseRepository.updateCoverage(planId, coverage)
+            onDone()
+        }
+
+    fun cancelPlan(planId: Long) = save("Couldn’t cancel the prepaid plan.") {
+        prepaidExpenseRepository.cancelPlan(planId)
+    }
+
+    fun removeTracking(planId: Long, onDone: () -> Unit) = save("Couldn’t remove prepaid tracking.") {
+        prepaidExpenseRepository.removeTracking(planId)
+        onDone()
+    }
+
+    private fun save(error: String, action: suspend () -> Unit) {
+        if (!_isSaving.compareAndSet(expect = false, update = true)) return
+        clearError()
         viewModelScope.launch {
             try {
-                prepaidExpenseRepository.createPlanFromTransaction(transactionId, totalMonths)
-                onDone()
-            } catch (e: Exception) {
-                _errorMessage.value = "Failed to create prepaid plan: ${e.message}"
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                _errorMessage.value = e.message ?: error
+            } catch (_: Exception) {
+                _errorMessage.value = error
+            } finally {
+                _isSaving.value = false
             }
         }
-    }
-
-    private val _uiState = MutableStateFlow(PrepaidExpensesUiState())
-    val uiState: StateFlow<PrepaidExpensesUiState> = _uiState.asStateFlow()
-
-    init {
-        viewModelScope.launch {
-            prepaidExpenseRepository.getAllPlans().collect { plans ->
-                val currentMonth = YearMonth.now()
-                val cards = plans.map { plan ->
-                    val start = YearMonth.from(plan.startDate)
-                    val elapsed = (java.time.temporal.ChronoUnit.MONTHS.between(start, currentMonth) + 1)
-                        .toInt()
-                        .coerceIn(0, plan.totalMonths)
-                    PrepaidExpenseCard(plan = plan, monthsElapsed = elapsed)
-                }
-                _uiState.value = PrepaidExpensesUiState(plans = cards, isLoading = false)
-            }
-        }
-    }
-
-    fun cancelPlan(planId: Long) {
-        viewModelScope.launch { prepaidExpenseRepository.cancelPlan(planId) }
-    }
-
-    fun deletePlan(planId: Long) {
-        viewModelScope.launch { prepaidExpenseRepository.deletePlan(planId) }
     }
 }

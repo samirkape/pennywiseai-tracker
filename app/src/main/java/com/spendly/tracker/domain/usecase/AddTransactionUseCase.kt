@@ -170,7 +170,7 @@ class AddTransactionUseCase @Inject constructor(
             )
             // Re-evaluate savings pace/milestones after the new transaction lands.
             com.spendly.tracker.worker.SavingsPaceCheckWorker.enqueueOneShot(appContext)
-            com.spendly.tracker.widget.SavingsWidgetUpdateWorker.enqueueOneShot(appContext)
+            com.spendly.tracker.widget.WidgetRefresher.refreshTransactionWidgets(appContext)
         }
 
         return transactionId

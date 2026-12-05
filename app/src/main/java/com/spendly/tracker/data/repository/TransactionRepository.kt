@@ -7,6 +7,7 @@ import com.spendly.tracker.data.database.dao.TransactionDao
 import com.spendly.tracker.data.database.dao.TransactionReceiptDao
 import com.spendly.tracker.data.database.dao.TransactionSplitDao
 import com.spendly.tracker.data.database.entity.TransactionEntity
+import com.spendly.tracker.data.manager.UPI_SMS_MATCH_MINUTES
 import com.spendly.tracker.domain.model.MerchantRenameMatch
 import com.spendly.tracker.domain.model.TransactionRenameCandidate
 import com.spendly.tracker.utils.MerchantRenameMatcher
@@ -358,6 +359,14 @@ class TransactionRepository @Inject constructor(
     suspend fun getTransactionByHash(transactionHash: String): TransactionEntity? =
         transactionDao.getTransactionByHash(transactionHash)
 
+    /** Stored transactions (deleted ones included) with any of [hashes]. */
+    suspend fun getTransactionsByHashes(hashes: List<String>): List<TransactionEntity> =
+        transactionDao.getTransactionsByHashes(hashes)
+
+    /** The subset of [hashes] already stored — for bulk CSV dedup. */
+    suspend fun getExistingHashes(hashes: List<String>): Set<String> =
+        transactionDao.getTransactionsByHashes(hashes).map { it.transactionHash }.toSet()
+
     /**
      * Fallback identity lookup for reparse-in-place. See [TransactionDao.getTransactionBySmsAndSender].
      */
@@ -387,6 +396,16 @@ class TransactionRepository @Inject constructor(
 
     suspend fun getTransactionByReference(reference: String): TransactionEntity? =
         transactionDao.getTransactionByReference(reference)
+
+    suspend fun getUpiMatchCandidates(transaction: TransactionEntity): List<TransactionEntity> =
+        transactionDao.getUpiMatchCandidates(
+            transaction.currency,
+            transaction.transactionType,
+            transaction.amount,
+            transaction.reference,
+            transaction.dateTime.minusMinutes(UPI_SMS_MATCH_MINUTES),
+            transaction.dateTime.plusMinutes(UPI_SMS_MATCH_MINUTES)
+        )
 
     suspend fun getTransactionByAmountAndDate(
         amount: BigDecimal,

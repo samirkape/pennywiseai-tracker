@@ -104,10 +104,23 @@ class SavingsGoalsTest {
     }
 
     @Test
-    fun remove_keepsTheLastGoal() {
+    fun remove_lastCustomGoalRestoresMainGoal() {
         val single = SavingsGoals(goals = listOf(goal()), activeGoalId = "goal-1")
-        assertEquals(1, single.remove("goal-1").goals.size)
+        assertEquals(DEFAULT_SAVINGS_GOAL_ID, single.remove("goal-1").goals.single().id)
+        assertEquals(DEFAULT_SAVINGS_GOAL_ID, single.remove("goal-1").activeGoalId)
+    }
 
+    @Test
+    fun remove_mainGoalIsProtectedAndSelectedAfterRemovingActiveCustomGoal() {
+        val main = defaultSavingsGoal()
+        val state = SavingsGoals(goals = listOf(goal(), goal(id = "goal-2"), main), activeGoalId = "goal-1")
+        assertEquals(state, state.remove(main.id))
+        assertEquals(state, state.remove("unknown"))
+        assertEquals(main.id, state.remove("goal-1").activeGoalId)
+    }
+
+    @Test
+    fun remove_selectsAnotherCustomGoalWhenMainGoalIsMissing() {
         val multiple = SavingsGoals(
             goals = listOf(goal(), goal(id = "goal-2")),
             activeGoalId = "goal-1",

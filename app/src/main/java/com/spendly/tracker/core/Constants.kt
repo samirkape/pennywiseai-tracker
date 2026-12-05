@@ -88,7 +88,9 @@ object Constants {
         const val BUDGETS = "budgets"
         const val TRANSACTIONS = "transactions"
         const val ANALYTICS = "analytics"
+        const val CATEGORY_ANALYTICS = "category_analytics"
         const val SAVINGS = "savings"
+        const val PLANNED_PURCHASES = "planned_purchases"
         const val ANALYTICS_BREAKDOWN = "analytics_breakdown/{tileKey}"
         const val INSIGHTS = "insights"
         const val QUICK_CATEGORIZE = "quick_categorize"
@@ -110,14 +112,8 @@ object Constants {
         const val REQUIRED_SPACE_BYTES = 3_195_863_040L // ~3.0GB (2x model size for safety)
     }
 
-    /**
-     * Ads & Premium
-     */
-    object Ads {
-        const val ENABLED = true
-        // Test banner unit ID — replace with real ID before release
-        const val HOME_BANNER_UNIT_ID = "ca-app-pub-6566505708582700/3025470778"
-        // Product ID configured in Google Play Console
+    object Billing {
+        // Existing lifetime purchases use this Play product ID.
         const val PREMIUM_PRODUCT_ID = "remove_ads"
     }
 

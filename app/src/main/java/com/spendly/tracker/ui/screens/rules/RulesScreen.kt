@@ -34,6 +34,7 @@ import com.spendly.tracker.R
 import com.spendly.tracker.domain.service.QuickKeywordRuleCompiler
 import com.spendly.tracker.ui.viewmodel.RulesViewModel
 import androidx.compose.ui.res.stringResource
+import androidx.compose.runtime.saveable.rememberSaveable
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,6 +43,8 @@ fun RulesScreen(
     onNavigateToCreateRule: () -> Unit,
     onNavigateToEditRule: (String) -> Unit,
     onNavigateToQuickKeywordRules: () -> Unit = {},
+    newRuleId: String? = null,
+    onNewRuleOptionsDismissed: () -> Unit = {},
     viewModel: RulesViewModel = hiltViewModel()
 ) {
     val rules by viewModel.rules.collectAsStateWithLifecycle()
@@ -50,8 +53,8 @@ fun RulesScreen(
     val batchApplyResult by viewModel.batchApplyResult.collectAsStateWithLifecycle()
     val dryRunResult by viewModel.dryRunResult.collectAsStateWithLifecycle()
 
-    var showBatchApplyDialog by remember { mutableStateOf(false) }
-    var selectedRuleForBatch by remember { mutableStateOf<com.spendly.tracker.domain.model.rule.TransactionRule?>(null) }
+    var selectedRuleId by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedRuleForBatch = rules.firstOrNull { it.id == (newRuleId ?: selectedRuleId) }
 
     val scrollBehaviorSmall = TopAppBarDefaults.pinnedScrollBehavior()
     val scrollBehaviorLarge = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -262,8 +265,7 @@ fun RulesScreen(
                                         viewModel.deleteRule(rule.id)
                                     },
                                     onApplyToPast = {
-                                        selectedRuleForBatch = rule
-                                        showBatchApplyDialog = true
+                                        selectedRuleId = rule.id
                                     }
                                 )
                             }
@@ -286,26 +288,26 @@ fun RulesScreen(
     }
 
     // Batch Apply Dialog
-    if (showBatchApplyDialog && selectedRuleForBatch != null) {
+    if (selectedRuleForBatch != null) {
         BatchApplyDialog(
-            rule = selectedRuleForBatch!!,
+            rule = selectedRuleForBatch,
             progress = batchApplyProgress,
             result = batchApplyResult,
             dryRunResult = dryRunResult,
             isLoading = isLoading,
             onDismiss = {
-                showBatchApplyDialog = false
-                selectedRuleForBatch = null
+                selectedRuleId = null
+                onNewRuleOptionsDismissed()
                 viewModel.clearBatchApplyResult()
             },
             onPreview = {
-                viewModel.previewRule(selectedRuleForBatch!!)
+                viewModel.previewRule(selectedRuleForBatch)
             },
             onApplyToAll = {
-                viewModel.applyRuleToPastTransactions(selectedRuleForBatch!!, applyToUncategorizedOnly = false)
+                viewModel.applyRuleToPastTransactions(selectedRuleForBatch, applyToUncategorizedOnly = false)
             },
             onApplyToUncategorized = {
-                viewModel.applyRuleToPastTransactions(selectedRuleForBatch!!, applyToUncategorizedOnly = true)
+                viewModel.applyRuleToPastTransactions(selectedRuleForBatch, applyToUncategorizedOnly = true)
             }
         )
     }
@@ -559,7 +561,7 @@ private fun BatchApplyDialog(
                             )
                             if (dryRunResult.totalWouldBlock > 0) {
                                 Text(
-                                    text = "${dryRunResult.totalWouldBlock} would be blocked",
+                                    text = stringResource(R.string.smart_rules_history_would_delete, dryRunResult.totalWouldBlock),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.error,
                                     fontWeight = FontWeight.Medium
@@ -592,7 +594,7 @@ private fun BatchApplyDialog(
                                             )
                                             if (diff.isBlock) {
                                                 Text(
-                                                    text = "Would be blocked",
+                                                    text = stringResource(R.string.smart_rules_history_sample_delete),
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.error
                                                 )
@@ -702,7 +704,7 @@ private fun BatchApplyDialog(
                             )
                             if (result.totalDeleted > 0) {
                                 Text(
-                                    text = "Transactions blocked: ${result.totalDeleted}",
+                                    text = stringResource(R.string.smart_rules_history_deleted, result.totalDeleted),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.tertiary,
                                     fontWeight = FontWeight.Medium
@@ -733,8 +735,18 @@ private fun BatchApplyDialog(
                     ) {
                         TextButton(onClick = onDismiss) { Text("Cancel") }
                         if (dryRunResult.totalMatched > 0) {
-                            TextButton(onClick = onApplyToUncategorized) { Text("Uncategorized") }
-                            TextButton(onClick = onApplyToAll) { Text("Apply All") }
+                            if (dryRunResult.totalUncategorizedMatched > 0) {
+                                TextButton(onClick = onApplyToUncategorized) {
+                                    Text(stringResource(R.string.smart_rules_history_uncategorized, dryRunResult.totalUncategorizedMatched))
+                                }
+                            }
+                            TextButton(onClick = onApplyToAll) {
+                                Text(
+                                    if (dryRunResult.totalWouldBlock > 0) {
+                                        stringResource(R.string.smart_rules_history_delete_all, dryRunResult.totalWouldBlock)
+                                    } else "Apply All"
+                                )
+                            }
                         }
                     }
                 }

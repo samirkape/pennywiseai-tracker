@@ -27,7 +27,10 @@ object SpendBriefCsvFormatter {
         "tag",
         "linked_transaction_id",
         "notes",
-        "essentiality",
+        "nature",
+        "flexibility",
+        "beneficiary",
+        "recurrence",
         "behaviour",
         "refund_kind",
         "refund_status"
@@ -52,7 +55,10 @@ object SpendBriefCsvFormatter {
                     row.tag,
                     row.linkedTransactionId,
                     row.notes,
-                    row.essentiality.label,
+                    row.spendingNature.label,
+                    row.flexibility.label,
+                    row.beneficiary.label,
+                    row.recurrence.label,
                     row.behaviour.label,
                     row.refundKind?.label,
                     row.refundMatchStatus?.label

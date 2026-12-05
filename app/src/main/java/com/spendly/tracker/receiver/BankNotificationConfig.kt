@@ -12,7 +12,11 @@ object BankNotificationConfig {
 
     private val allowedPackages: Map<String, String> = mapOf(
         // Faysal Bank (Pakistan) – alias must match FaysalBankParser.canHandle()
-        "com.avanza.ambitwizfbl" to "FaysalBank"
+        "com.avanza.ambitwizfbl" to "FaysalBank",
+        // Dubai First (UAE credit cards, a FAB brand) – alias must match DubaiFirstParser.canHandle()
+        "com.bankfab.pbg.ae.dubaifirst" to "DubaiFirst",
+        "com.phonepe.app" to UpiNotificationParser.PHONE_PE,
+        "com.google.android.apps.nbu.paisa.user" to UpiNotificationParser.GOOGLE_PAY
     )
 
     fun isAllowed(packageName: String): Boolean =
@@ -21,8 +25,15 @@ object BankNotificationConfig {
     fun senderAlias(packageName: String): String =
         allowedPackages[packageName.lowercase()] ?: packageName
 
-    fun extractMessage(notification: Notification): String {
+    fun extractMessage(notification: Notification, includeTitle: Boolean = false): String {
         val extras = notification.extras ?: return ""
+
+        if (includeTitle) {
+            val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
+            val body = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.takeIf { it.isNotBlank() }
+                ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim()
+            return listOfNotNull(title, body).filter { it.isNotBlank() }.distinct().joinToString("\n")
+        }
 
         val textParts = buildList {
             extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.let { add(it) }

@@ -93,7 +93,9 @@ object DatabaseModule {
                 SpendlyDatabase.MIGRATION_63_64,
                 SpendlyDatabase.MIGRATION_64_65,
                 SpendlyDatabase.MIGRATION_65_66,
-                SpendlyDatabase.MIGRATION_66_67
+                SpendlyDatabase.MIGRATION_66_67,
+                SpendlyDatabase.MIGRATION_67_68,
+                SpendlyDatabase.MIGRATION_72_73
             )
             .fallbackToDestructiveMigrationOnDowngrade()
 

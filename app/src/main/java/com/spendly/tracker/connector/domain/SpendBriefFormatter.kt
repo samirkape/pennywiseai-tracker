@@ -30,7 +30,10 @@ object SpendBriefFormatter {
         "tag",
         "linked_transaction_id",
         "notes",
-        "essentiality",
+        "nature",
+        "flexibility",
+        "beneficiary",
+        "recurrence",
         "behaviour",
         "refund_kind",
         "refund_status"
@@ -62,9 +65,26 @@ object SpendBriefFormatter {
         appendLine("  loan-linked rows; those are reported separately under MONEY_MOVED.")
         appendLine("- A credit card purchase counts as spending; the card bill payment that")
         appendLine("  settles it does not, so the same money is never counted twice.")
-        appendLine("- essentiality says whether a row was needed; behaviour says whether the")
-        appendLine("  amount is fixed, variable or occasional. Unknown means the data did not")
-        appendLine("  say, not that the answer is zero.")
+        appendLine("- type is the financial treatment of the row (expense, income, refund,")
+        appendLine("  transfer, investment, loan_payment, loan_disbursement or reversal).")
+        appendLine("- The classifications are four independent dimensions, not one bucket:")
+        appendLine("  nature says where the spend belongs (essential, lifestyle, obligation,")
+        appendLine("  investment or unknown); flexibility says how easily it could be reduced")
+        appendLine("  (non_discretionary, semi_discretionary, discretionary or unknown);")
+        appendLine("  beneficiary says who it was for (self, spouse, child, parents, household,")
+        appendLine("  social or unknown); recurrence says whether it repeats (recurring,")
+        appendLine("  one_off or unknown).")
+        appendLine("- A hospital bill can be essential in nature and one_off in recurrence at")
+        appendLine("  the same time. Irregular spending is therefore recurrence=one_off, not a")
+        appendLine("  separate nature that hides whether the spend was essential.")
+        appendLine("- A marketplace such as Amazon or Flipkart is left as nature=unknown because")
+        appendLine("  the product, not the platform, decides whether the purchase was essential.")
+        appendLine("- Unknown rows are not forced into a bucket, so the nature, flexibility and")
+        appendLine("  beneficiary shares need not add up to 100 percent.")
+        appendLine("- A row is classified as a whole. A grocery bill is not split into staples,")
+        appendLine("  convenience and premium items unless the source data itemises them.")
+        appendLine("- behaviour separately says whether the amount is fixed, variable or")
+        appendLine("  occasional. Unknown means the data did not say, not that the answer is zero.")
         appendLine("- DATA_QUALITY lists everything that was excluded or could not be matched.")
         appendLine("It contains amounts, dates, categories and merchant names - no messages,")
         appendLine("transaction descriptions, account numbers or bank names.")
@@ -118,7 +138,10 @@ object SpendBriefFormatter {
         tag.orDash(),
         linkedTransactionId.orDash(),
         notes.orDash(),
-        essentiality.label,
+        spendingNature.label,
+        flexibility.label,
+        beneficiary.label,
+        recurrence.label,
         behaviour.label,
         refundKind?.label.orDash(),
         refundMatchStatus?.label.orDash()

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_grant_sms_access">Grant SMS Access</string>
+    <string name="home_sms_scope">Import bank transactions from SMS on this device.</string>
+    <string name="home_sms_scope_short">Import bank SMS on this device</string>
+    <string name="home_scan_running">Scanning bank SMS…</string>
+    <string name="home_scan_failed">Couldn’t scan bank SMS. Try again to import transactions.</string>
+    <string name="home_add_manually">Add manually</string>
+    <string name="home_open_actions">Open quick actions</string>
+    <string name="home_change_day">Change day</string>
+    <string name="home_avatar_choose">Choose an avatar</string>
+    <string name="home_avatar_initials">Use initials</string>
+    <string name="home_avatar_option">Avatar %1$d</string>
+    <string name="home_transaction_include">Include in tracking</string>
+    <string name="home_transaction_exclude">Exclude from tracking</string>
+    <plurals name="home_group_transaction_count">
+        <item quantity="one">%d transaction</item>
+        <item quantity="other">%d transactions</item>
+    </plurals>
+</resources>

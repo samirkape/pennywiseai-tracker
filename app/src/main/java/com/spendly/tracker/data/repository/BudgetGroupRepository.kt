@@ -270,14 +270,14 @@ class BudgetGroupRepository @Inject constructor(
                 netOfRefunds(transactionSplitDao.getTransactionsWithSplitsFiltered(startDate, endDate, currency))
             ) { groups, allTransactions -> groups to allTransactions }
                 .map { (groups, allTransactions) ->
-                    buildSummary(groups, allTransactions, daysElapsed, daysRemaining, currency, daysInMonth)
+                    buildSummary(groups, allTransactions, startDate.toLocalDate(), daysInMonth, daysElapsed, daysRemaining, currency)
                 }
         } else {
             flow {
                 val groups = getGroupsForMonth(year, month)
                 netOfRefunds(transactionSplitDao.getTransactionsWithSplitsFiltered(startDate, endDate, currency))
                     .collect { allTransactions ->
-                        emit(buildSummary(groups, allTransactions, daysElapsed, daysRemaining, currency, daysInMonth))
+                        emit(buildSummary(groups, allTransactions, startDate.toLocalDate(), daysInMonth, daysElapsed, daysRemaining, currency))
                     }
             }
         }
@@ -310,6 +310,8 @@ class BudgetGroupRepository @Inject constructor(
                         budgetsWithCategories = groups,
                         allTransactions = allTransactions,
                         prevTransactions = prevTransactions,
+                        periodStart = startDate.toLocalDate(),
+                        daysInPeriod = yearMonth.lengthOfMonth(),
                         daysElapsed = daysElapsed,
                         daysRemaining = daysRemaining
                     )
@@ -326,6 +328,8 @@ class BudgetGroupRepository @Inject constructor(
                             budgetsWithCategories = groups,
                             allTransactions = allTransactions,
                             prevTransactions = prevTransactions,
+                            periodStart = startDate.toLocalDate(),
+                            daysInPeriod = yearMonth.lengthOfMonth(),
                             daysElapsed = daysElapsed,
                             daysRemaining = daysRemaining
                         )
@@ -353,14 +357,14 @@ class BudgetGroupRepository @Inject constructor(
                 netOfRefunds(transactionSplitDao.getTransactionsWithSplitsFiltered(startDateTime, endDateTime, currency))
             ) { groups, allTransactions -> groups to allTransactions }
                 .map { (groups, allTransactions) ->
-                    buildSummary(groups, allTransactions, daysElapsed, daysRemaining, currency, daysInPeriod)
+                    buildSummary(groups, allTransactions, financialStart, daysInPeriod, daysElapsed, daysRemaining, currency)
                 }
         } else {
             flow {
                 val groups = getGroupsForMonth(financialStart.year, financialStart.monthValue)
                 netOfRefunds(transactionSplitDao.getTransactionsWithSplitsFiltered(startDateTime, endDateTime, currency))
                     .collect { allTransactions ->
-                        emit(buildSummary(groups, allTransactions, daysElapsed, daysRemaining, currency, daysInPeriod))
+                        emit(buildSummary(groups, allTransactions, financialStart, daysInPeriod, daysElapsed, daysRemaining, currency))
                     }
             }
         }
@@ -394,6 +398,8 @@ class BudgetGroupRepository @Inject constructor(
                         budgetsWithCategories = groups,
                         allTransactions = allTransactions,
                         prevTransactions = prevTransactions,
+                        periodStart = financialStart,
+                        daysInPeriod = daysInPeriod,
                         daysElapsed = daysElapsed,
                         daysRemaining = daysRemaining
                     )
@@ -410,6 +416,8 @@ class BudgetGroupRepository @Inject constructor(
                             budgetsWithCategories = groups,
                             allTransactions = allTransactions,
                             prevTransactions = prevTransactions,
+                            periodStart = financialStart,
+                            daysInPeriod = daysInPeriod,
                             daysElapsed = daysElapsed,
                             daysRemaining = daysRemaining
                         )
@@ -418,13 +426,14 @@ class BudgetGroupRepository @Inject constructor(
         }
     }
 
-    fun buildSummary(
+    private fun buildSummary(
         groups: List<BudgetWithCategories>,
         allTransactions: List<com.spendly.tracker.data.database.entity.TransactionWithSplits>,
+        periodStart: LocalDate,
+        daysInPeriod: Int,
         daysElapsed: Int,
         daysRemaining: Int,
-        currency: String,
-        daysInMonth: Int = 30
+        currency: String
     ): BudgetOverallSummary {
         val incomeTransactions = allTransactions.filter {
             // Loan-linked rows (lent money / repayments) are not real income
@@ -440,6 +449,7 @@ class BudgetGroupRepository @Inject constructor(
         // Spending only: investments are savings, not spending, so they never count
         // against budget limits.
         val categoryAmounts = mutableMapOf<String, BigDecimal>()
+        val spendingPace = BudgetPace(periodStart, daysInPeriod, daysElapsed)
         allTransactions.forEach { txWithSplits ->
             val tx = txWithSplits.transaction
             if (tx.countsTowardBudgetSpending()) {
@@ -447,6 +457,7 @@ class BudgetGroupRepository @Inject constructor(
                     val categoryName = category.ifEmpty { "Others" }
                     categoryAmounts[categoryName] =
                         (categoryAmounts[categoryName] ?: BigDecimal.ZERO) + amount
+                    spendingPace.recordSpending(tx.dateTime.toLocalDate(), categoryName, amount)
                 }
             }
         }
@@ -461,6 +472,7 @@ class BudgetGroupRepository @Inject constructor(
                     BudgetImpactType.DEDUCT_SPENT -> {
                         val current = categoryAmounts[tx.budgetCategory] ?: BigDecimal.ZERO
                         categoryAmounts[tx.budgetCategory] = (current - tx.amount).coerceAtLeast(BigDecimal.ZERO)
+                        spendingPace.recordSpending(tx.dateTime.toLocalDate(), tx.budgetCategory, tx.amount.negate())
                     }
                     BudgetImpactType.ADD_TO_LIMIT -> {
                         categoryLimitBoosts[tx.budgetCategory] = (categoryLimitBoosts[tx.budgetCategory] ?: BigDecimal.ZERO) + tx.amount
@@ -472,44 +484,6 @@ class BudgetGroupRepository @Inject constructor(
 
         // Calculate total expenses for groups with no categories (track all expenses)
         val totalAllExpenses = categoryAmounts.values.fold(BigDecimal.ZERO) { acc, amount -> acc + amount }
-
-        // Helper: build per-group daily cumulative spending from transactions matching category names
-        fun buildGroupPace(
-            categoryNames: Set<String>?,  // null = all categories
-            groupBudget: BigDecimal
-        ): Pair<List<Double>, List<Double>> {
-            val effectiveDays = daysElapsed.coerceAtMost(daysInMonth)
-            if (effectiveDays < 1) return emptyList<Double>() to emptyList()
-
-            val dailyAmounts = DoubleArray(daysInMonth)
-            allTransactions.forEach { txWithSplits ->
-                val tx = txWithSplits.transaction
-                if (tx.countsTowardBudgetSpending()) {
-                    val day = tx.dateTime.dayOfMonth.coerceIn(1, daysInMonth)
-                    if (categoryNames == null) {
-                        dailyAmounts[day - 1] += tx.amount.toDouble()
-                    } else {
-                        txWithSplits.getAmountByCategory().forEach { (cat, amount) ->
-                            val catName = cat.ifEmpty { "Others" }
-                            if (catName in categoryNames) {
-                                dailyAmounts[day - 1] += amount.toDouble()
-                            }
-                        }
-                    }
-                }
-            }
-            val cumulative = mutableListOf<Double>()
-            var running = 0.0
-            for (i in 0 until effectiveDays) {
-                running += dailyAmounts[i]
-                cumulative.add(running)
-            }
-            val pace = if (groupBudget > BigDecimal.ZERO) {
-                val dailyPace = groupBudget.toDouble() / daysInMonth
-                (1..effectiveDays).map { it * dailyPace }
-            } else emptyList()
-            return cumulative to pace
-        }
 
         val groupSpendingList = groups.map { group ->
             val isTrackingAll = group.categories.isEmpty()
@@ -525,7 +499,7 @@ class BudgetGroupRepository @Inject constructor(
                 val dailyAllowance = if (daysRemaining > 0 && remaining > BigDecimal.ZERO) {
                     remaining.divide(BigDecimal(daysRemaining), 0, RoundingMode.HALF_UP)
                 } else BigDecimal.ZERO
-                val (cumSpending, budgetPace) = buildGroupPace(null, totalBudget)
+                val (cumSpending, budgetPace) = spendingPace.seriesFor(null, totalBudget)
 
                 BudgetGroupSpending(
                     group = group,
@@ -570,7 +544,7 @@ class BudgetGroupRepository @Inject constructor(
                     remaining.divide(BigDecimal(daysRemaining), 0, RoundingMode.HALF_UP)
                 } else BigDecimal.ZERO
                 val catNames = group.categories.map { it.categoryName }.toSet()
-                val (cumSpending, budgetPace) = buildGroupPace(catNames, totalBudget)
+                val (cumSpending, budgetPace) = spendingPace.seriesFor(catNames, totalBudget)
 
                 BudgetGroupSpending(
                     group = group,

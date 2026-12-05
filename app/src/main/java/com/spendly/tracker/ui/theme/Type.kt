@@ -37,6 +37,7 @@ fun getTypography(fontFamily: FontFamily = FontFamily.Default): Typography = Typ
         fontFamily = fontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 57.sp,
+        fontFeatureSettings = "tnum",
         lineHeight = 64.sp,
         letterSpacing = (-0.25).sp
     ),
@@ -44,6 +45,7 @@ fun getTypography(fontFamily: FontFamily = FontFamily.Default): Typography = Typ
         fontFamily = fontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 45.sp,
+        fontFeatureSettings = "tnum",
         lineHeight = 52.sp,
         letterSpacing = 0.sp
     ),
@@ -51,6 +53,7 @@ fun getTypography(fontFamily: FontFamily = FontFamily.Default): Typography = Typ
         fontFamily = fontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 36.sp,
+        fontFeatureSettings = "tnum",
         lineHeight = 44.sp,
         letterSpacing = 0.sp
     ),
@@ -58,6 +61,7 @@ fun getTypography(fontFamily: FontFamily = FontFamily.Default): Typography = Typ
         fontFamily = fontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 32.sp,
+        fontFeatureSettings = "tnum",
         lineHeight = 40.sp,
         letterSpacing = 0.sp
     ),
@@ -65,6 +69,7 @@ fun getTypography(fontFamily: FontFamily = FontFamily.Default): Typography = Typ
         fontFamily = fontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 28.sp,
+        fontFeatureSettings = "tnum",
         lineHeight = 36.sp,
         letterSpacing = 0.sp
     ),
@@ -72,6 +77,7 @@ fun getTypography(fontFamily: FontFamily = FontFamily.Default): Typography = Typ
         fontFamily = fontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 24.sp,
+        fontFeatureSettings = "tnum",
         lineHeight = 32.sp,
         letterSpacing = 0.sp
     ),
@@ -86,6 +92,7 @@ fun getTypography(fontFamily: FontFamily = FontFamily.Default): Typography = Typ
         fontFamily = fontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
+        fontFeatureSettings = "tnum",
         lineHeight = 24.sp,
         letterSpacing = 0.15.sp
     ),
@@ -99,7 +106,7 @@ fun getTypography(fontFamily: FontFamily = FontFamily.Default): Typography = Typ
     bodyLarge = TextStyle(
         fontFamily = fontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
+        fontSize = 15.5.sp,
         lineHeight = 24.sp,
         letterSpacing = 0.5.sp
     ),
@@ -113,7 +120,7 @@ fun getTypography(fontFamily: FontFamily = FontFamily.Default): Typography = Typ
     bodySmall = TextStyle(
         fontFamily = fontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
+        fontSize = 13.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.4.sp
     ),
@@ -141,3 +148,6 @@ fun getTypography(fontFamily: FontFamily = FontFamily.Default): Typography = Typ
 )
 
 val Typography = getTypography()
+
+val Typography.amountText: TextStyle
+    get() = titleMedium.copy(fontFeatureSettings = "tnum")

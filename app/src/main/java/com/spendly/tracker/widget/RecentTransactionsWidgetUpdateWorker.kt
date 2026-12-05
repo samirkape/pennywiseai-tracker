@@ -1,7 +1,6 @@
 package com.spendly.tracker.widget
 
 import android.content.Context
-import androidx.glance.appwidget.updateAll
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -125,7 +124,7 @@ class RecentTransactionsWidgetUpdateWorker @AssistedInject constructor(
             )
 
             RecentTransactionsWidgetDataStore.update(applicationContext, data)
-            RecentTransactionsWidget().updateAll(applicationContext)
+            RecentTransactionsWidgetReceiver().updateBoundWidgets(applicationContext)
 
             Result.success()
         } catch (e: Exception) {

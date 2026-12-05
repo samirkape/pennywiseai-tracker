@@ -159,4 +159,57 @@ class AccountBalanceRepository @Inject constructor(
     suspend fun getAllKnownAccountLast4s(): List<String> {
         return accountBalanceDao.getAllKnownAccountLast4s()
     }
+
+    /**
+     * The account's balance as of [end]: the newest recorded balance at or
+     * before that time. Null when the account has no balance rows at all.
+     */
+    suspend fun balanceAsOf(bankName: String, accountLast4: String, end: LocalDateTime): BigDecimal? {
+        val history = accountBalanceDao.getBalanceHistoryForAccount(bankName, accountLast4)
+        return history.firstOrNull { it.timestamp <= end }?.balance
+            ?: history.lastOrNull()?.takeIf { it.timestamp <= end }?.balance
+    }
+
+    /**
+     * Whether the account's balance is user-maintained (a MANUAL snapshot is
+     * the latest row and no SMS-sourced balance exists for it).
+     */
+    suspend fun isManualAccount(bankName: String, accountLast4: String): Boolean {
+        val latest = getLatestBalance(bankName, accountLast4) ?: return false
+        if (latest.isCreditCard) return false
+        return latest.sourceType == "MANUAL" &&
+            historyHasSmsSource(bankName, accountLast4).not()
+    }
+
+    private suspend fun historyHasSmsSource(bankName: String, accountLast4: String): Boolean =
+        accountBalanceDao.getBalanceHistoryForAccount(bankName, accountLast4)
+            .any { it.smsSource != null }
+
+    /**
+     * "Set balance" for statement import: writes the user's figure as a new
+     * MANUAL snapshot dated [at] (the statement's end), so a later bank-reported
+     * balance still wins.
+     */
+    suspend fun setCurrentBalance(
+        bankName: String,
+        accountLast4: String,
+        newBalance: BigDecimal,
+        at: LocalDateTime = LocalDateTime.now()
+    ) {
+        val latest = getLatestBalance(bankName, accountLast4)
+        insertBalance(
+            AccountBalanceEntity(
+                bankName = bankName,
+                accountLast4 = accountLast4,
+                balance = newBalance,
+                timestamp = at,
+                creditLimit = latest?.creditLimit,
+                isCreditCard = latest?.isCreditCard ?: false,
+                currency = latest?.currency ?: "INR",
+                accountType = latest?.accountType,
+                sourceType = "MANUAL",
+                profileId = latest?.profileId ?: ProfileEntity.PERSONAL_ID
+            )
+        )
+    }
 }

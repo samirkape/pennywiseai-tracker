@@ -42,6 +42,7 @@ import com.spendly.tracker.data.repository.ProfileRepository
 import com.spendly.tracker.utils.CurrencyUtils
 import com.spendly.tracker.utils.DateRangeUtils
 import com.spendly.tracker.utils.TransactionQueryParser
+import com.spendly.tracker.widget.WidgetRefresher
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -875,6 +876,8 @@ class TransactionsViewModel @Inject constructor(
             .launchIn(viewModelScope)
 
         // Manually combine all flows using transformLatest
+        var queryVersion = 0L
+        var appliedQueryVersion = 0L
         merge(
             searchQuery.debounce(300).map { "search" },
             selectedPeriod.map { "period" },
@@ -902,6 +905,7 @@ class TransactionsViewModel @Inject constructor(
             _maxAmountFilter.map { "maxAmount" },
         )
             .transformLatest { trigger ->
+                val version = if (trigger == "sort") queryVersion else ++queryVersion
                 // Get current values from all StateFlows
                 val query = searchQuery.value
                 val period = selectedPeriod.value
@@ -952,7 +956,7 @@ class TransactionsViewModel @Inject constructor(
                         val transactions = filterByProfile(allTransactions, profileId)
                         if (isUnified) {
                             // Show all transactions regardless of currency
-                            emit(sortTransactions(transactions, sort))
+                            emit(version to sortTransactions(transactions, sort))
                         } else {
                             // Calculate available currencies from ALL filtered transactions (before currency filtering)
                             val allAvailableCurrencies = CurrencyUtils.sortCurrencies(
@@ -986,17 +990,22 @@ class TransactionsViewModel @Inject constructor(
                                 it.currency.equals(finalCurrency, ignoreCase = true)
                             }
 
-                            emit(sortTransactions(currencyFilteredTransactions, sort))
+                            emit(version to sortTransactions(currencyFilteredTransactions, sort))
                         }
                     }
             }
-            .onEach { transactions ->
+            .onEach { (version, transactions) ->
                 val currentSort = sortOption.value
                 val isDateSort = currentSort == SortOption.DATE_NEWEST || currentSort == SortOption.DATE_OLDEST
-                _uiState.value = _uiState.value.copy(
+                val previous = _uiState.value
+                val newResults = version != appliedQueryVersion &&
+                    previous.transactions.map { it.id } != transactions.map { it.id }
+                appliedQueryVersion = version
+                _uiState.value = previous.copy(
                     transactions = transactions,
                     groupedTransactions = if (isDateSort) groupTransactionsByDate(transactions) else emptyMap(),
-                    isLoading = false
+                    isLoading = false,
+                    resultSetVersion = if (newResults) version else previous.resultSetVersion,
                 )
                 // Load splits for split-aware total calculation (when category filter is active,
                 // only the split portion assigned to that category should count toward the total,
@@ -1176,6 +1185,7 @@ class TransactionsViewModel @Inject constructor(
     fun toggleExcludedFromTracking(transaction: TransactionEntity) {
         viewModelScope.launch {
             transactionRepository.updateExcludedFromTracking(transaction.id, !transaction.isExcludedFromTracking)
+            WidgetRefresher.refreshTransactionWidgets(context)
         }
     }
 
@@ -1183,6 +1193,7 @@ class TransactionsViewModel @Inject constructor(
         viewModelScope.launch {
             _deletedTransaction.value = transaction
             transactionRepository.deleteTransaction(transaction)
+            WidgetRefresher.refreshTransactionWidgets(context)
         }
     }
     
@@ -1190,6 +1201,7 @@ class TransactionsViewModel @Inject constructor(
         _deletedTransaction.value?.let { transaction ->
             viewModelScope.launch {
                 transactionRepository.undoDeleteTransaction(transaction)
+                WidgetRefresher.refreshTransactionWidgets(context)
                 _deletedTransaction.value = null
             }
         }
@@ -1198,6 +1210,7 @@ class TransactionsViewModel @Inject constructor(
     fun undoDeleteTransaction(transaction: TransactionEntity) {
         viewModelScope.launch {
             transactionRepository.undoDeleteTransaction(transaction)
+            WidgetRefresher.refreshTransactionWidgets(context)
         }
     }
     
@@ -2023,6 +2036,7 @@ class TransactionsViewModel @Inject constructor(
                 com.spendly.tracker.data.database.entity.TransferKind.OTHERS_TRANSFER
             }
             transactionRepository.updateTransferKind(current.id, newKind)
+            WidgetRefresher.refreshTransactionWidgets(context)
 
             val nextIndex = state.currentIndex + 1
             if (nextIndex >= state.totalCount) {
@@ -2037,7 +2051,8 @@ class TransactionsViewModel @Inject constructor(
 data class TransactionsUiState(
     val transactions: List<TransactionEntity> = emptyList(),
     val groupedTransactions: Map<DateGroup, List<TransactionEntity>> = emptyMap(),
-    val isLoading: Boolean = true
+    val isLoading: Boolean = true,
+    val resultSetVersion: Long = 0L,
 )
 
 data class FilterParams(

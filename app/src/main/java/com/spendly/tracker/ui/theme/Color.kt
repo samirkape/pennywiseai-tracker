@@ -2,11 +2,61 @@ package com.spendly.tracker.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Light Theme Colors - Blue Owl Theme
-val md_theme_light_primary = Color(0xFF1565C0)  // Darker blue for better contrast
-val md_theme_light_onPrimary = Color(0xFFFFFFFF)  // White on blue - good contrast
-val md_theme_light_primaryContainer = Color(0xFFD1E4FF)  // Light blue container
-val md_theme_light_onPrimaryContainer = Color(0xFF001D36)  // Very dark blue for text
+val DarkSurface = Color(0xFF111318)
+val DarkSurfaceContainerLow = Color(0xFF191C22)
+val DarkSurfaceContainer = Color(0xFF1D2026)
+val DarkSurfaceContainerHigh = Color(0xFF282A30)
+val DarkSurfaceContainerHighest = Color(0xFF33353B)
+
+val LightSurface = Color(0xFFF8F9FC)
+val LightSurfaceContainerLow = Color(0xFFF0F2F7)
+val LightSurfaceContainer = Color(0xFFEAECEF)
+val LightSurfaceContainerHigh = Color(0xFFE2E5EC)
+val LightSurfaceContainerHighest = Color(0xFFDCE0E7)
+
+val DarkPrimary = Color(0xFFA8C7FA)
+val DarkOnPrimary = Color(0xFF062E6F)
+val DarkPrimaryContainer = Color(0xFF0842A0)
+val DarkOnPrimaryContainer = Color(0xFFD3E3FD)
+
+val LightPrimary = Color(0xFF0B57D0)
+val LightOnPrimary = Color.White
+val LightPrimaryContainer = Color(0xFFD3E3FD)
+val LightOnPrimaryContainer = Color(0xFF041E49)
+
+class SpendlyBadgeToken internal constructor(
+    internal val dark: Pair<Color, Color>,
+    internal val light: Pair<Color, Color>,
+)
+
+object SpendlyBadgeTokens {
+    val finance = SpendlyBadgeToken(
+        dark = Color(0xFF17432E) to Color(0xFF9BE5BC),
+        light = Color(0xFFD4F5E2) to Color(0xFF093822),
+    )
+    val automation = SpendlyBadgeToken(
+        dark = Color(0xFF2C2B57) to Color(0xFFC7C5FF),
+        light = Color(0xFFE4E2FF) to Color(0xFF171642),
+    )
+    val system = SpendlyBadgeToken(
+        dark = Color(0xFF193C56) to Color(0xFFA6D8FF),
+        light = Color(0xFFD6EEFF) to Color(0xFF06263D),
+    )
+    val data = SpendlyBadgeToken(
+        dark = Color(0xFF154147) to Color(0xFF99E3EC),
+        light = Color(0xFFD0F3F8) to Color(0xFF052A30),
+    )
+    val plus = SpendlyBadgeToken(
+        dark = Color(0xFF4E3D16) to Color(0xFFF7DF9C),
+        light = Color(0xFFFAEDC6) to Color(0xFF332505),
+    )
+}
+
+// Shared aliases also used by the Glance widget theme.
+val md_theme_light_primary = LightPrimary
+val md_theme_light_onPrimary = LightOnPrimary
+val md_theme_light_primaryContainer = LightPrimaryContainer
+val md_theme_light_onPrimaryContainer = LightOnPrimaryContainer
 val md_theme_light_secondary = Color(0xFFF57C00)  // Darker orange for better contrast
 val md_theme_light_onSecondary = Color(0xFFFFFFFF)  // White on orange - better than black
 val md_theme_light_secondaryContainer = Color(0xFFFFE0B2)  // Light gold
@@ -20,24 +70,23 @@ val md_theme_light_onError = Color(0xFFFFFFFF)
 val md_theme_light_errorContainer = Color(0xFFFFDAD6)
 val md_theme_light_onErrorContainer = Color(0xFF410002)
 val md_theme_light_outline = Color(0xFF79747E)
-val md_theme_light_background = Color(0xFFFFFFFF)  // Pure white background
+val md_theme_light_background = LightSurface
 val md_theme_light_onBackground = Color(0xFF1C1B1F)
-val md_theme_light_surface = Color(0xFFFAFAFA)  // Very light gray for cards
+val md_theme_light_surface = LightSurface
 val md_theme_light_onSurface = Color(0xFF1C1B1F)
 val md_theme_light_surfaceVariant = Color(0xFFF5F5F5)  // Light gray for secondary cards
 val md_theme_light_onSurfaceVariant = Color(0xFF49454F)
 val md_theme_light_inverseSurface = Color(0xFF313033)
 val md_theme_light_inverseOnSurface = Color(0xFFF4EFF4)
-val md_theme_light_inversePrimary = Color(0xFF90CAF9)  // Light blue
-val md_theme_light_surfaceTint = Color(0xFF1565C0)  // Updated primary blue
+val md_theme_light_inversePrimary = DarkPrimary
+val md_theme_light_surfaceTint = LightPrimary
 val md_theme_light_outlineVariant = Color(0xFFCAC4D0)
 val md_theme_light_scrim = Color(0xFF000000)
 
-// Dark Theme Colors - Blue Owl Theme
-val md_theme_dark_primary = Color(0xFF90CAF9)  // Light blue for dark mode
-val md_theme_dark_onPrimary = Color(0xFF003258)  // Dark blue on light blue
-val md_theme_dark_primaryContainer = Color(0xFF1E3A5F)  // Slightly lighter blue container for better contrast
-val md_theme_dark_onPrimaryContainer = Color(0xFFD1E4FF)  // Light blue on dark
+val md_theme_dark_primary = DarkPrimary
+val md_theme_dark_onPrimary = DarkOnPrimary
+val md_theme_dark_primaryContainer = DarkPrimaryContainer
+val md_theme_dark_onPrimaryContainer = DarkOnPrimaryContainer
 val md_theme_dark_secondary = Color(0xFFFFB74D)  // Light orange for dark mode
 val md_theme_dark_onSecondary = Color(0xFF4A2800)  // Dark brown on orange
 val md_theme_dark_secondaryContainer = Color(0xFF5D3200)  // Slightly lighter orange container
@@ -51,16 +100,16 @@ val md_theme_dark_onError = Color(0xFF690005)
 val md_theme_dark_errorContainer = Color(0xFF93000A)
 val md_theme_dark_onErrorContainer = Color(0xFFFFDAD6)
 val md_theme_dark_outline = Color(0xFF938F99)
-val md_theme_dark_background = Color(0xFF000000)  // AMOLED black background
+val md_theme_dark_background = DarkSurface
 val md_theme_dark_onBackground = Color(0xFFE6E1E5)
-val md_theme_dark_surface = Color(0xFF1E1E1E)  // Card surface
+val md_theme_dark_surface = DarkSurface
 val md_theme_dark_onSurface = Color(0xFFE6E1E5)
 val md_theme_dark_surfaceVariant = Color(0xFF252525)  // Secondary card surface
 val md_theme_dark_onSurfaceVariant = Color(0xFFCAC4D0)
 val md_theme_dark_inverseSurface = Color(0xFFE6E1E5)
 val md_theme_dark_inverseOnSurface = Color(0xFF313033)
-val md_theme_dark_inversePrimary = Color(0xFF1565C0)  // Medium blue
-val md_theme_dark_surfaceTint = Color(0xFF90CAF9)  // Light blue
+val md_theme_dark_inversePrimary = LightPrimary
+val md_theme_dark_surfaceTint = DarkPrimary
 val md_theme_dark_outlineVariant = Color(0xFF49454F)
 val md_theme_dark_scrim = Color(0xFF000000)
 

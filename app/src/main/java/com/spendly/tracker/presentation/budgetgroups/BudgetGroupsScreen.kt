@@ -2,6 +2,7 @@ package com.spendly.tracker.presentation.budgetgroups
 
 import com.spendly.tracker.ui.theme.Dimensions
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -11,7 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import com.spendly.tracker.ui.effects.overScrollVertical
+import com.spendly.tracker.ui.effects.animateProgressFraction
 import com.spendly.tracker.ui.effects.rememberOverscrollFlingBehavior
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.spendly.tracker.data.repository.BudgetGroupSpending
 import com.spendly.tracker.data.repository.BudgetOverallSummary
+import com.spendly.tracker.data.repository.dailyBudgetPace
 import com.spendly.tracker.ui.components.CategoryIcon
 import com.spendly.tracker.ui.components.CustomTitleTopAppBar
 import com.spendly.tracker.ui.components.cards.SpendlyCardV2
@@ -58,11 +61,14 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.graphics.SolidColor
 import com.spendly.tracker.utils.CurrencyFormatter
+import com.spendly.tracker.utils.DateRangeUtils
 import ir.ehsannarmani.compose_charts.LineChart
 import ir.ehsannarmani.compose_charts.models.*
 import kotlinx.coroutines.delay
 import java.math.BigDecimal
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -299,7 +305,7 @@ private fun BudgetGroupsContent(
             }
         }
 
-        // Spending trend across recent periods
+        // Spending progression for the selected period
         item {
             val visible = remember { mutableStateOf(hasAnimated) }
             LaunchedEffect(Unit) {
@@ -312,7 +318,7 @@ private fun BudgetGroupsContent(
                     animationSpec = tween(Dimensions.Animation.standard)
                 )
             ) {
-                BudgetTrendCard(trend = uiState.trend, currency = uiState.currency)
+                BudgetProgressCard(summary = summary, trend = uiState.trend)
             }
         }
 
@@ -906,15 +912,7 @@ private fun BudgetGauge(
     val statusColor = budgetStatusColor(percentageUsed)
     val isBreached = percentageUsed >= 100f
 
-    var targetProgress by remember(percentageUsed) { mutableFloatStateOf(0f) }
-    val animatedProgress by animateFloatAsState(
-        targetValue = targetProgress,
-        animationSpec = tween(durationMillis = 800),
-        label = "gaugeProgress"
-    )
-    LaunchedEffect(percentageUsed) {
-        targetProgress = (percentageUsed / 100f).coerceIn(0f, 1f)
-    }
+    val animatedProgress by animateProgressFraction(percentageUsed / 100f)
 
     val barShape = RoundedCornerShape(50)
     Box(
@@ -1143,175 +1141,144 @@ private fun TrendYAxisLabelsOverlay(
     }
 }
 
-/**
- * Compact multi-period trend: spending against the budget line across the most recent
- * periods, mirroring the Actual/Pace convention of the per-budget chart. The spending
- * line tints to the breach color when the latest period's spending alone exceeds the
- * budget, and the caption counts the same, so it always agrees with the hero figure.
- */
+private val budgetChartDateFormat = DateTimeFormatter.ofPattern("MMM d")
+
+private data class BudgetChartState(
+    val history: Boolean,
+    val trend: List<BudgetTrendPoint>,
+    val actual: List<Double>,
+    val budgetPace: List<Double>,
+    val currency: String,
+    val hasHistory: Boolean,
+)
+
 @Composable
-private fun BudgetTrendCard(
+private fun BudgetProgressCard(
+    summary: BudgetOverallSummary,
     trend: List<BudgetTrendPoint>,
-    currency: String,
     modifier: Modifier = Modifier
 ) {
-    if (trend.size < 2 || trend.none { it.budget > BigDecimal.ZERO }) return
+    val selectedPeriod = trend.lastOrNull() ?: return
+    val actual = remember(summary) { summary.dailyLimitSpending() }
+    val hasHistory = trend.size >= 2 && trend.any { it.budget > BigDecimal.ZERO }
+    val daysInPeriod = ChronoUnit.DAYS.between(selectedPeriod.periodStart, selectedPeriod.periodEnd).toInt() + 1
+    val budgetPace = remember(summary.totalLimitBudget, actual.size, daysInPeriod) {
+        dailyBudgetPace(summary.totalLimitBudget, actual.lastIndex, daysInPeriod)
+    }
+    if (actual.size < 2 && !hasHistory) return
 
-    val themeColors = MaterialTheme.colorScheme
-    val spendingOverBudget = trend.last().let { it.budget > BigDecimal.ZERO && it.spent > it.budget }
-    val spentColor = if (spendingOverBudget) themeColors.error else themeColors.primary
-    val budgetLineColor = themeColors.onSurfaceVariant.copy(alpha = 0.45f)
-    val overCount = trend.count { it.isOverBudget }
-    val shortDate = java.time.format.DateTimeFormatter.ofPattern("MMM d")
-    val rangeText =
-        "${trend.first().periodStart.format(shortDate)} \u00B7 ${trend.last().periodEnd.format(shortDate)}"
-
-    SpendlyCardV2(
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Spending trend",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = themeColors.onSurface
-            )
-            Text(
-                text = rangeText,
-                style = MaterialTheme.typography.labelSmall,
-                color = themeColors.onSurfaceVariant
-            )
-        }
-
-        Spacer(modifier = Modifier.height(Spacing.sm))
-
-        val indicatorStyle = MaterialTheme.typography.labelSmall.copy(
-            color = themeColors.onSurfaceVariant.copy(0.7f)
-        )
-        // Same maximum the chart library derives from the data (its default maxValue).
-        val chartMax = trend.maxOf { maxOf(it.spent, it.budget).toDouble() }
-        val yLabels = rememberTrendYAxisLabels(
-            maxValue = chartMax,
-            currency = currency,
-            textStyle = indicatorStyle
-        )
-        Box(modifier = Modifier.fillMaxWidth().height(130.dp)) {
-            Row(modifier = Modifier.matchParentSize()) {
-                if (yLabels != null) {
-                    Spacer(modifier = Modifier.width(yLabels.gutterWidth))
+    var showHistory by rememberSaveable { mutableStateOf(false) }
+    val showingHistory = showHistory && hasHistory
+    SpendlyCardV2(modifier = modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (showingHistory) "Period history" else "Spending progress",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.weight(1f)
+                )
+                if (hasHistory) {
+                    OutlinedIconButton(
+                        onClick = { showHistory = !showingHistory },
+                        modifier = Modifier.minimumInteractiveComponentSize().size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (showingHistory) Icons.Default.ShowChart else Icons.Default.History,
+                            contentDescription = if (showingHistory) "Show spending progress" else "Show period history",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
-                LineChart(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .weight(1f),
-                    data = listOf(
-                        Line(
-                            label = "Spending",
-                            values = trend.map { it.spent.toDouble() },
-                            color = SolidColor(spentColor),
-                            firstGradientFillColor = spentColor.copy(alpha = 0.18f),
-                            secondGradientFillColor = Color.Transparent,
-                            strokeAnimationSpec = tween(1000),
-                            gradientAnimationDelay = 400,
-                            drawStyle = DrawStyle.Stroke(width = 2.5.dp),
-                            curvedEdges = true,
-                            dotProperties = DotProperties(enabled = false)
-                        ),
-                        Line(
-                            label = "Budget",
-                            values = trend.map { it.budget.toDouble() },
-                            color = SolidColor(budgetLineColor),
-                            drawStyle = DrawStyle.Stroke(width = 1.5.dp),
-                            strokeAnimationSpec = tween(1000),
-                            curvedEdges = false,
-                            dotProperties = DotProperties(enabled = false)
+            }
+
+            AnimatedContent(
+                targetState = BudgetChartState(showingHistory, trend, actual, budgetPace, summary.currency, hasHistory),
+                contentKey = { chart ->
+                    val buckets = if (chart.history) {
+                        chart.trend.map { it.periodStart to it.periodEnd }
+                    } else {
+                        listOf(chart.trend.last().let { it.periodStart to it.periodEnd })
+                    }
+                    Triple(chart.history, buckets, chart.currency)
+                },
+                transitionSpec = {
+                    fadeIn(tween(Dimensions.Animation.quick)) togetherWith fadeOut(tween(Dimensions.Animation.quick))
+                },
+                label = "budgetChartBuckets",
+            ) { chart ->
+                val trend = chart.trend
+                val selectedPeriod = trend.last()
+                val actual = chart.actual
+                val budgetPace = chart.budgetPace
+                val hasHistory = chart.hasHistory
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    if (chart.history) {
+                        BudgetComparisonChart(
+                            actual = trend.map { it.spent.toDouble() },
+                            planned = trend.map { it.budget.toDouble() },
+                            actualLabel = "Spending",
+                            plannedLabel = "Budget",
+                            currency = chart.currency,
+                            chartHeight = 130.dp,
+                            startLabel = trend.first().periodStart.format(budgetChartDateFormat),
+                            endLabel = selectedPeriod.periodEnd.format(budgetChartDateFormat),
+                            pointLabel = { index ->
+                                val period = trend[index]
+                                DateRangeUtils.formatDateRange(period.periodStart, period.periodEnd)
+                            }
                         )
-                    ),
-                    dividerProperties = DividerProperties(enabled = false),
-                    indicatorProperties = HorizontalIndicatorProperties(
-                        // Y-axis labels are drawn by TrendYAxisLabelsOverlay below: the
-                        // library spaces its indicator text boxes with SpaceBetween,
-                        // which leaves the first/last label half a text height away
-                        // from the value it names.
-                        enabled = false,
-                        textStyle = indicatorStyle,
-                        contentBuilder = { value ->
-                            CurrencyFormatter.formatAbbreviated(value, currency)
+                        val overCount = trend.count { it.isOverBudget }
+                        Text(
+                            text = if (overCount > 0) {
+                                "Total over budget in $overCount of the last ${trend.size} periods"
+                            } else {
+                                "Total within budget across all ${trend.size} periods"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (budgetPace.isNotEmpty() || actual.any { it > 0.0 }) {
+                        val firstDate = selectedPeriod.periodStart
+                        val lastDate = firstDate.plusDays((actual.size - 2).toLong())
+                        BudgetComparisonChart(
+                            actual = actual,
+                            planned = budgetPace,
+                            actualLabel = "Actual",
+                            plannedLabel = "Budget pace",
+                            currency = chart.currency,
+                            chartHeight = 130.dp,
+                            startLabel = firstDate.format(budgetChartDateFormat),
+                            endLabel = lastDate.takeIf { it != firstDate }?.format(budgetChartDateFormat),
+                            pointLabel = { index ->
+                                if (index == 0) "Period opening" else {
+                                    firstDate.plusDays((index - 1).toLong()).format(budgetChartDateFormat)
+                                }
+                            }
+                        )
+                        val tip = listOfNotNull(
+                            "Budget pace spreads your budget evenly across the period.".takeIf { budgetPace.isNotEmpty() },
+                            "Tap the clock for past periods.".takeIf { hasHistory }
+                        ).joinToString(" ")
+                        if (tip.isNotEmpty()) {
+                            Text(
+                                text = tip,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                    ),
-                    labelHelperProperties = LabelHelperProperties(enabled = false),
-                    labelProperties = LabelProperties(enabled = false),
-                    gridProperties = GridProperties(
-                        enabled = true,
-                        xAxisProperties = GridProperties.AxisProperties(
-                            enabled = false
-                        ),
-                        yAxisProperties = GridProperties.AxisProperties(
-                            enabled = true,
-                            style = StrokeStyle.Dashed(),
-                            color = SolidColor(themeColors.onSurface.copy(alpha = 0.08f))
+                    } else {
+                        Text(
+                            text = "No spending or budget pace for this period",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    ),
-                    animationMode = AnimationMode.Together(delayBuilder = { it * 100L })
-                )
-            }
-            yLabels?.let { labels ->
-                TrendYAxisLabelsOverlay(
-                    labels = labels,
-                    modifier = Modifier.matchParentSize()
-                )
+                    }
+                }
             }
         }
-
-        Spacer(modifier = Modifier.height(Spacing.sm))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(spentColor)
-            )
-            Spacer(modifier = Modifier.width(Spacing.xs))
-            Text(
-                text = "Spending",
-                style = MaterialTheme.typography.labelSmall,
-                color = themeColors.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.width(Spacing.md))
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(budgetLineColor)
-            )
-            Spacer(modifier = Modifier.width(Spacing.xs))
-            Text(
-                text = "Budget",
-                style = MaterialTheme.typography.labelSmall,
-                color = themeColors.onSurfaceVariant
-            )
-        }
-
-        Spacer(modifier = Modifier.height(Spacing.xs))
-
-        val caption = if (overCount > 0) {
-            "Total over budget in $overCount of the last ${trend.size} periods"
-        } else {
-            "Total within budget across all ${trend.size} periods"
-        }
-        Text(
-            text = caption,
-            style = MaterialTheme.typography.bodySmall,
-            color = themeColors.onSurfaceVariant
-        )
     }
 }
 
@@ -1322,126 +1289,135 @@ private fun SpendingPaceChart(
     currency: String,
     modifier: Modifier = Modifier
 ) {
-    val themeColors = MaterialTheme.colorScheme
-    val isOverPace = cumulativeSpending.lastOrNull()?.let { actual ->
-        budgetPace.lastOrNull()?.let { pace -> actual > pace }
-    } ?: false
-    val spendingColor = if (isOverPace) themeColors.error else themeColors.primary
-
-    val indicatorStyle = MaterialTheme.typography.labelSmall.copy(
-        color = themeColors.onSurfaceVariant.copy(0.7f)
-    )
-    // Same maximum the chart library derives from the data (its default maxValue).
-    val chartMax = maxOf(cumulativeSpending.maxOrNull() ?: 0.0, budgetPace.maxOrNull() ?: 0.0)
-    val yLabels = rememberTrendYAxisLabels(
-        maxValue = chartMax,
+    BudgetComparisonChart(
+        actual = cumulativeSpending,
+        planned = budgetPace,
+        actualLabel = "Actual",
+        plannedLabel = "Budget Pace",
         currency = currency,
-        textStyle = indicatorStyle
+        chartHeight = 120.dp,
+        modifier = modifier
     )
+}
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        Box(modifier = Modifier.fillMaxWidth().height(120.dp)) {
-            Row(modifier = Modifier.matchParentSize()) {
-                if (yLabels != null) {
-                    Spacer(modifier = Modifier.width(yLabels.gutterWidth))
-                }
-                LineChart(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .weight(1f),
-                    data = listOf(
+@Composable
+private fun BudgetComparisonChart(
+    actual: List<Double>,
+    planned: List<Double>,
+    actualLabel: String,
+    plannedLabel: String,
+    currency: String,
+    chartHeight: Dp,
+    modifier: Modifier = Modifier,
+    startLabel: String? = null,
+    endLabel: String? = null,
+    pointLabel: ((Int) -> String)? = null
+) {
+    val theme = MaterialTheme.colorScheme
+    val isOverPace = planned.isNotEmpty() && actual.last() > planned.last()
+    val actualColor = if (isOverPace) theme.error else theme.primary
+    val plannedColor = theme.onSurfaceVariant.copy(alpha = 0.45f)
+    val chartMax = maxOf(actual.maxOrNull() ?: 0.0, planned.maxOrNull() ?: 0.0)
+    val indicatorStyle = MaterialTheme.typography.labelSmall.copy(color = theme.onSurfaceVariant)
+    val yLabels = rememberTrendYAxisLabels(chartMax, currency, indicatorStyle)
+    val gutterWidth = yLabels?.gutterWidth ?: 0.dp
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        Box(modifier = Modifier.fillMaxWidth().height(chartHeight)) {
+            LineChart(
+                modifier = Modifier.matchParentSize().padding(start = gutterWidth),
+                minValue = 0.0,
+                maxValue = chartMax,
+                data = buildList {
+                    add(
                         Line(
-                            label = "Actual",
-                            values = cumulativeSpending,
-                            color = SolidColor(spendingColor),
-                            firstGradientFillColor = spendingColor.copy(alpha = 0.2f),
+                            label = actualLabel,
+                            values = actual,
+                            color = SolidColor(actualColor),
+                            firstGradientFillColor = actualColor.copy(alpha = 0.18f),
                             secondGradientFillColor = Color.Transparent,
-                            strokeAnimationSpec = tween(1200),
-                            gradientAnimationDelay = 600,
+                            strokeAnimationSpec = tween(Dimensions.Animation.quick),
+                            gradientAnimationDelay = 0,
                             drawStyle = DrawStyle.Stroke(width = 2.5.dp),
-                            curvedEdges = true,
-                            dotProperties = DotProperties(
-                                enabled = false
-                            )
-                        ),
-                        Line(
-                            label = "Budget Pace",
-                            values = budgetPace,
-                            color = SolidColor(themeColors.onSurfaceVariant.copy(alpha = 0.4f)),
-                            drawStyle = DrawStyle.Stroke(width = 1.5.dp),
-                            strokeAnimationSpec = tween(1200),
                             curvedEdges = false,
                             dotProperties = DotProperties(enabled = false)
                         )
-                    ),
-                    dividerProperties = DividerProperties(enabled = false),
-                    indicatorProperties = HorizontalIndicatorProperties(
-                        // Y-axis labels are drawn by TrendYAxisLabelsOverlay below: the
-                        // library spaces its indicator text boxes with SpaceBetween,
-                        // which leaves the first/last label half a text height away
-                        // from the value it names.
-                        enabled = false,
-                        textStyle = indicatorStyle,
-                        contentBuilder = { value ->
-                            CurrencyFormatter.formatAbbreviated(value, currency)
-                        }
-                    ),
-                    labelHelperProperties = LabelHelperProperties(enabled = false),
-                    labelProperties = LabelProperties(enabled = false),
-                    gridProperties = GridProperties(
-                        enabled = true,
-                        xAxisProperties = GridProperties.AxisProperties(
-                            enabled = false
-                        ),
-                        yAxisProperties = GridProperties.AxisProperties(
-                            enabled = true,
-                            style = StrokeStyle.Dashed(),
-                            color = SolidColor(themeColors.onSurface.copy(alpha = 0.08f))
+                    )
+                    if (planned.isNotEmpty()) {
+                        add(
+                            Line(
+                                label = plannedLabel,
+                                values = planned,
+                                color = SolidColor(plannedColor),
+                                strokeAnimationSpec = tween(Dimensions.Animation.quick),
+                                drawStyle = DrawStyle.Stroke(width = 1.5.dp),
+                                curvedEdges = false,
+                                dotProperties = DotProperties(enabled = false)
+                            )
                         )
-                    ),
-                    animationMode = AnimationMode.Together(delayBuilder = { it * 100L }),
-                )
-            }
-            yLabels?.let { labels ->
-                TrendYAxisLabelsOverlay(
-                    labels = labels,
-                    modifier = Modifier.matchParentSize()
-                )
-            }
+                    }
+                },
+                popupProperties = PopupProperties(
+                    duration = 2500L,
+                    textStyle = MaterialTheme.typography.labelSmall.copy(color = theme.onSurface),
+                    containerColor = theme.surfaceContainerHighest,
+                    contentBuilder = { popup ->
+                        val amount = CurrencyFormatter.formatCurrency(popup.value, currency)
+                        val label = pointLabel?.invoke(popup.valueIndex)
+                        if (label == null) amount else "$label · $amount"
+                    }
+                ),
+                dividerProperties = DividerProperties(enabled = false),
+                indicatorProperties = HorizontalIndicatorProperties(enabled = false),
+                labelHelperProperties = LabelHelperProperties(enabled = false),
+                labelProperties = LabelProperties(enabled = false),
+                gridProperties = GridProperties(
+                    enabled = true,
+                    xAxisProperties = GridProperties.AxisProperties(enabled = false),
+                    yAxisProperties = GridProperties.AxisProperties(
+                        enabled = true,
+                        style = StrokeStyle.Dashed(),
+                        color = SolidColor(theme.onSurface.copy(alpha = 0.08f))
+                    )
+                ),
+                animationMode = AnimationMode.Together(delayBuilder = { 0L })
+            )
+            yLabels?.let { TrendYAxisLabelsOverlay(it, Modifier.matchParentSize()) }
         }
 
-            Spacer(modifier = Modifier.height(Spacing.xs))
-
+        if (startLabel != null) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.fillMaxWidth().padding(start = gutterWidth),
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(spendingColor)
-                )
-                Spacer(modifier = Modifier.width(Spacing.xs))
-                Text(
-                    text = "Actual",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = themeColors.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.width(Spacing.md))
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(themeColors.onSurfaceVariant.copy(alpha = 0.4f))
-                )
-                Spacer(modifier = Modifier.width(Spacing.xs))
-                Text(
-                    text = "Budget Pace",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = themeColors.onSurfaceVariant
-                )
+                Text(startLabel, style = indicatorStyle)
+                endLabel?.let { Text(it, style = indicatorStyle) }
             }
         }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.md, Alignment.CenterHorizontally)
+        ) {
+            BudgetChartLegendItem(actualLabel, actualColor)
+            if (planned.isNotEmpty()) {
+                BudgetChartLegendItem(plannedLabel, plannedColor)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BudgetChartLegendItem(label: String, color: Color) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
 }

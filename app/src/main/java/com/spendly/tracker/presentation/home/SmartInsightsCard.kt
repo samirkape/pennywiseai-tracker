@@ -40,7 +40,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,8 +58,6 @@ import com.spendly.tracker.ui.theme.spendAmber
 import com.spendly.tracker.ui.theme.spendGreen
 import com.spendly.tracker.ui.theme.spendPurple
 import com.spendly.tracker.ui.theme.spendRed
-import com.spendly.tracker.ui.theme.textMuted
-import kotlinx.coroutines.delay
 
 @Composable
 fun SmartInsightsCard(
@@ -76,17 +73,6 @@ fun SmartInsightsCard(
     }
 
     val pagerState = rememberPagerState { insights.size.coerceAtLeast(1) }
-
-    // Auto-advance every 4 seconds when there are multiple insights
-    if (insights.size > 1) {
-        LaunchedEffect(pagerState.pageCount) {
-            while (true) {
-                delay(7_000)
-                val next = (pagerState.currentPage + 1) % pagerState.pageCount
-                pagerState.animateScrollToPage(next, animationSpec = tween(600))
-            }
-        }
-    }
 
     SpendlyCardV2(
         modifier = modifier
@@ -170,7 +156,7 @@ fun SmartInsightsCard(
                     imageVector = Icons.Outlined.Lightbulb,
                     contentDescription = null,
                     modifier = Modifier.size(48.dp),
-                    tint = MaterialTheme.colorScheme.textMuted
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
                     text = "All clear",
@@ -180,7 +166,7 @@ fun SmartInsightsCard(
                 Text(
                     text = "No unusual patterns in your spending",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.textMuted
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         } else {
@@ -252,7 +238,7 @@ private fun InsightRow(
             Text(
                 text = insight.body,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.textMuted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 16.dp + Spacing.xs) // align under title (icon width + gap)
             )
         }
@@ -267,7 +253,7 @@ private fun InsightRow(
                 Text(
                     text = insight.actionLabel,
                     style = MaterialTheme.typography.labelMedium,
-                    color = accentColor
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
         }

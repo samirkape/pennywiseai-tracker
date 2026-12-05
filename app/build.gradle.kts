@@ -272,9 +272,6 @@ dependencies {
     "standardImplementation"(libs.review)
     "standardImplementation"(libs.review.ktx)
 
-    // Google Mobile Ads (only for standard flavor)
-    "standardImplementation"(libs.google.mobile.ads)
-
     // Google Play Billing (only for standard flavor)
     "standardImplementation"(libs.billing.ktx)
     

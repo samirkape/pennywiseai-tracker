@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -170,7 +171,7 @@ fun DeltaChip(
     }
 }
 
-/** Lays out supporting metrics on one row with equal weight. */
+/** Lays out supporting metrics on one row with equal weight and equal height. */
 @Composable
 fun MetricStrip(
     modifier: Modifier = Modifier,
@@ -178,7 +179,11 @@ fun MetricStrip(
     content: @Composable RowScope.() -> Unit,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth(),
+        // Intrinsic height lets every tile grow to the tallest one, so a tile carrying a
+        // delta chip never stands taller than its neighbours.
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(spacing),
         verticalAlignment = Alignment.Top,
         content = content,

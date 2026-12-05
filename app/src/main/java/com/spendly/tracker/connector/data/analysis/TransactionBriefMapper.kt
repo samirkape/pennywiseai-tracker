@@ -57,6 +57,12 @@ object TransactionBriefMapper {
                         TransactionClassifier.kindOfUnlinkedRefund(entity)
                     }
                 }
+                val classification = TransactionClassifier.classificationOf(
+                    entity,
+                    type,
+                    merchantOccurrences[merchantNormalized] ?: 1,
+                    merchantOriginal
+                )
 
                 TransactionBrief(
                     transactionId = TransactionBrief.idOf(entity.id),
@@ -65,7 +71,7 @@ object TransactionBriefMapper {
                     amount = entity.amount,
                     currency = entity.currency,
                     category = entity.category.takeIf { it.isNotBlank() } ?: UNCATEGORISED,
-                    subcategory = null,
+                    subcategory = classification.subcategory,
                     merchantOriginal = merchantOriginal,
                     merchantNormalized = merchantNormalized,
                     paymentMethod = TransactionClassifier.paymentMethod(entity),
@@ -74,12 +80,11 @@ object TransactionBriefMapper {
                         .joinToString(";").takeIf { it.isNotEmpty() },
                     linkedTransactionId = originalId?.let { TransactionBrief.idOf(it) },
                     notes = purposeOf(entity, type),
-                    essentiality = TransactionClassifier.essentialityOf(entity, type),
-                    behaviour = TransactionClassifier.behaviourOf(
-                        entity,
-                        type,
-                        merchantOccurrences[merchantNormalized] ?: 1
-                    ),
+                    spendingNature = classification.nature,
+                    flexibility = classification.flexibility,
+                    beneficiary = classification.beneficiary,
+                    recurrence = classification.recurrence,
+                    behaviour = classification.behaviour,
                     refundKind = refundKind,
                     refundMatchStatus = matchStatus
                 )

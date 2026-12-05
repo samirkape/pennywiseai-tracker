@@ -54,15 +54,23 @@ class HDFCBankParser : BaseIndianBankParser() {
         }
 
         // HDFC Bank Card spend: "... HDFC Bank Card x#### At [MERCHANT] On ..."
-        // e.g. "Spent Rs.xxx From HDFC Bank Card ..." or "Rs.xxx without OTP/PIN HDFC Bank Card ..."
+        // e.g. "Spent Rs.xxx From HDFC Bank Card ..." or "Spent Rs.xxx On HDFC Bank Card ...".
+        // The credit-card form pads the name with leading dots and marks a truncated
+        // name with "_". The merchant ends at the "On" before the date, so a name
+        // like "GAME ON" survives; fall back to the next plain " On ".
         if (message.contains("HDFC Bank Card", ignoreCase = true) &&
             message.contains(" At ", ignoreCase = true) &&
             message.contains(" On ", ignoreCase = true)
         ) {
             val atIndex = message.indexOf(" At ", ignoreCase = true)
-            val onIndex = message.indexOf(" On ", ignoreCase = true)
-            if (atIndex != -1 && onIndex != -1 && onIndex > atIndex) {
-                val merchant = message.substring(atIndex + 4, onIndex).trim()
+            val onIndex = if (atIndex == -1) {
+                -1
+            } else {
+                Regex("""\s+On\s+\d""", RegexOption.IGNORE_CASE).find(message, atIndex + 4)?.range?.first
+                    ?: message.indexOf(" On ", atIndex + 4, ignoreCase = true)
+            }
+            if (atIndex != -1 && onIndex != -1) {
+                val merchant = message.substring(atIndex + 4, onIndex).trim().trim('.', '_').trim()
                 if (merchant.isNotEmpty()) {
                     return cleanMerchantName(merchant)
                 }
@@ -109,14 +117,11 @@ class HDFCBankParser : BaseIndianBankParser() {
         // For credit card transactions (with BLOCK CC/PCC instruction), extract merchant after "At"
         if (message.contains("card", ignoreCase = true) &&
             message.contains(" at ", ignoreCase = true) &&
-            (message.contains("block cc", ignoreCase = true) || message.contains(
-                "block pcc",
-                ignoreCase = true
-            ))
+            BLOCK_CC_INSTRUCTION.containsMatchIn(message.lowercase())
         ) {
-            // Pattern for "at [merchant] by UPI" or just "at [merchant]"
+            // Pattern for "at [merchant] by/via UPI" or just "at [merchant]"
             val atPattern = Regex(
-                """at\s+([^@\s]+(?:@[^\s]+)?(?:\s+[^\s]+)?)(?:\s+by\s+|\s+on\s+|$)""",
+                """at\s+([^@\s]+(?:@[^\s]+)?(?:\s+[^\s]+)?)(?:\s+by\s+|\s+via\s+UPI\b|\s+on\s+|$)""",
                 RegexOption.IGNORE_CASE
             )
             atPattern.find(message)?.let { match ->
@@ -132,8 +137,11 @@ class HDFCBankParser : BaseIndianBankParser() {
                 } else {
                     merchant
                 }
-                if (cleanedMerchant.isNotEmpty()) {
-                    return cleanMerchantName(cleanedMerchant)
+                val finalMerchant = cleanMerchantName(cleanedMerchant)
+                // A VPA prefix may be all digits ("0000000000@axis"), which
+                // isValidMerchantName rejects; keep it when it came from a VPA.
+                if (finalMerchant.isNotEmpty() && (merchant.contains("@") || isValidMerchantName(finalMerchant))) {
+                    return finalMerchant
                 }
             }
         }
@@ -369,7 +377,7 @@ class HDFCBankParser : BaseIndianBankParser() {
             // Credit card transactions - ONLY if message contains CC or PCC indicators
             // Any transaction with BLOCK CC or BLOCK PCC is a credit card transaction.
             // The space is optional: PIXEL cards write "SMS BLOCKPCC 1234".
-            Regex("""\bblock\s?p?cc\b""").containsMatchIn(lowerMessage) -> TransactionType.CREDIT
+            BLOCK_CC_INSTRUCTION.containsMatchIn(lowerMessage) -> TransactionType.CREDIT
 
             // "INR X deposited in HDFC Bank A/c … for Interest paid till …" — money in.
             // Checked before the expense keywords: the narration's "paid" would
@@ -394,6 +402,8 @@ class HDFCBankParser : BaseIndianBankParser() {
 
             // Standard expense keywords
             lowerMessage.contains("debited") -> TransactionType.EXPENSE
+            // Wallet spend: "Rs.50 Deducted From <wallet> On … Bal: Rs.…" (#1136)
+            lowerMessage.contains("deducted") -> TransactionType.EXPENSE
             lowerMessage.contains("withdrawn") && !lowerMessage.contains("block cc") -> TransactionType.EXPENSE
             lowerMessage.contains("spent") && !lowerMessage.contains("card") -> TransactionType.EXPENSE
             lowerMessage.contains("charged") -> TransactionType.EXPENSE
@@ -577,12 +587,15 @@ class HDFCBankParser : BaseIndianBankParser() {
         }
 
 
-        // Credit card payment confirmations are NOT skipped anymore. They are
-        // re-classified centrally as TRANSFER + CC_BILL_PAYMENT in
-        // BaseIndianBankParser so that they:
-        //   1. do not double-count as spending alongside the original purchase,
-        //   2. can be linked to the matching debit leg, and
-        //   3. correctly reduce the credit card outstanding balance.
+        // Skip credit card payment confirmations. The card-side "credited to
+        // your card" row is a confirmation, not a spend/income entry. The
+        // bank-account debit is the row that represents the bill payment.
+        // Matches upstream pennywiseai-tracker behaviour for this message.
+        if (lowerMessage.contains("payment") &&
+            lowerMessage.contains("credited to your card")
+        ) {
+            return false
+        }
 
         // Narrow exception: completed card charge that mentions "without OTP/PIN"
         // (e.g. autopay insurance). Still requires amount + At merchant + On date + fraud footer.
@@ -610,7 +623,10 @@ class HDFCBankParser : BaseIndianBankParser() {
             "payment successful"
         )
 
-        return hdfcTransactionKeywords.any { lowerMessage.contains(it) }
+        return hdfcTransactionKeywords.any { lowerMessage.contains(it) } ||
+            // Pixel Play Credit Card UPI alert:
+            // "A transaction of Rs. X was made using your HDFC Bank Pixel Play Credit Card at <vpa> via UPI …"
+            PIXEL_PLAY_UPI_PATTERN.containsMatchIn(lowerMessage)
     }
 
     /**
@@ -818,5 +834,17 @@ class HDFCBankParser : BaseIndianBankParser() {
         override val accountLast4: String? = null
     ) : MandateInfo {
         override val dateFormat = "dd/MM/yy"
+    }
+
+    private companion object {
+        /** "BLOCK CC", "BLOCK PCC", or the glued "BLOCKPCC" card-block instruction. Lowercase input. */
+        val BLOCK_CC_INSTRUCTION = Regex("""\bblock\s?p?cc\b""")
+
+        // Pixel Play Credit Card UPI alert: "A transaction of Rs. X was made using
+        // your HDFC Bank Pixel Play Credit Card at <vpa> via UPI …"
+        val PIXEL_PLAY_UPI_PATTERN = Regex(
+            """\bwas made using your\b.*\bcredit card\b.*\bvia upi\b""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
     }
 }

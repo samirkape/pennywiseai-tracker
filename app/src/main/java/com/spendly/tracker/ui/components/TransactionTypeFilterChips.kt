@@ -59,7 +59,7 @@ fun TransactionTypeFilterChips(
             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
             if (showAnyType) {
-                TypeFilterChip(
+                SpendlyFilterChip(
                     label = stringResource(R.string.quick_keyword_type_any),
                     selected = matchType == null,
                     enabled = enabled,
@@ -76,7 +76,7 @@ fun TransactionTypeFilterChips(
                     TransactionType.EXPENSE -> isExpenseFamily
                     else -> matchType == type
                 }
-                TypeFilterChip(
+                SpendlyFilterChip(
                     label = type.name.lowercase(Locale.getDefault())
                         .replaceFirstChar { c -> c.titlecase(Locale.getDefault()) },
                     selected = selected,
@@ -97,7 +97,7 @@ fun TransactionTypeFilterChips(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm),
             ) {
-                TypeFilterChip(
+                SpendlyFilterChip(
                     label = stringResource(R.string.quick_keyword_expense_all),
                     selected = matchType == TransactionType.EXPENSE && matchExpenseChannel == null,
                     enabled = enabled,
@@ -116,7 +116,7 @@ fun TransactionTypeFilterChips(
                         QuickKeywordExpenseChannel.CREDIT_CARD -> matchType == TransactionType.CREDIT
                         else -> matchType == TransactionType.EXPENSE && matchExpenseChannel == channel
                     }
-                    TypeFilterChip(
+                    SpendlyFilterChip(
                         label = label,
                         selected = selected,
                         enabled = enabled,
@@ -142,7 +142,7 @@ fun TransactionTypeFilterChips(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm),
             ) {
-                TypeFilterChip(
+                SpendlyFilterChip(
                     label = stringResource(R.string.quick_keyword_transfer_any),
                     selected = matchTransferKind == null,
                     enabled = enabled,
@@ -154,7 +154,7 @@ fun TransactionTypeFilterChips(
                     TransferKind.OTHERS_TRANSFER to stringResource(R.string.txn_type_transfer_others),
                     TransferKind.CC_BILL_PAYMENT to stringResource(R.string.txn_transfer_cc_bill_short),
                 ).forEach { (kind, label) ->
-                    TypeFilterChip(
+                    SpendlyFilterChip(
                         label = label,
                         selected = matchTransferKind == kind,
                         enabled = enabled,
@@ -168,10 +168,10 @@ fun TransactionTypeFilterChips(
 }
 
 @Composable
-private fun TypeFilterChip(
+internal fun SpendlyFilterChip(
     label: String,
     selected: Boolean,
-    enabled: Boolean,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     isSecondary: Boolean = false,
 ) {

@@ -105,6 +105,24 @@ data class BackupStatistics(
     @SerializedName("total_goal_contributions")
     val totalGoalContributions: Int = 0,
 
+    @SerializedName("total_subscription_suggestions")
+    val totalSubscriptionSuggestions: Int = 0,
+
+    @SerializedName("total_prepaid_expenses")
+    val totalPrepaidExpenses: Int = 0,
+
+    @SerializedName("total_prepaid_allocations")
+    val totalPrepaidAllocations: Int = 0,
+
+    @SerializedName("total_planned_purchases")
+    val totalPlannedPurchases: Int = 0,
+
+    @SerializedName("total_purchase_funding")
+    val totalPurchaseFunding: Int = 0,
+
+    @SerializedName("total_purchase_protected_rates")
+    val totalPurchaseProtectedRates: Int = 0,
+
     @SerializedName("date_range")
     val dateRange: DateRange?
 )
@@ -138,7 +156,25 @@ data class DatabaseSnapshot(
     
     @SerializedName("subscriptions")
     val subscriptions: List<SubscriptionEntity>,
-    
+
+    @SerializedName("subscription_suggestions")
+    val subscriptionSuggestions: List<SubscriptionSuggestionEntity> = emptyList(),
+
+    @SerializedName("prepaid_expenses")
+    val prepaidExpenses: List<PrepaidExpenseEntity> = emptyList(),
+
+    @SerializedName("prepaid_allocations")
+    val prepaidAllocations: List<PrepaidAllocationEntity> = emptyList(),
+
+    @SerializedName("planned_purchases")
+    val plannedPurchases: List<PlannedPurchaseEntity> = emptyList(),
+
+    @SerializedName("purchase_funding")
+    val purchaseFunding: List<PurchaseFundingEntity> = emptyList(),
+
+    @SerializedName("purchase_protected_rates")
+    val purchaseProtectedRates: List<PurchaseProtectedRateEntity> = emptyList(),
+
     @SerializedName("merchant_mappings")
     val merchantMappings: List<MerchantMappingEntity>,
 
@@ -376,7 +412,8 @@ sealed class ImportResult {
         val importedTransactions: Int,
         val importedCategories: Int,
         val skippedDuplicates: Int,
-        val latestTransactionTimestamp: Long? = null
+        val latestTransactionTimestamp: Long? = null,
+        val backupCreatedTimestamp: Long? = null
     ) : ImportResult()
 
     data class Error(val message: String) : ImportResult()
@@ -413,6 +450,9 @@ data class RestoreFlags(
     val categories: Boolean = true,
     val cards: Boolean = true,
     val subscriptions: Boolean = true,
+    val subscriptionSuggestions: Boolean = true,
+    val prepaidExpenses: Boolean = true,
+    val plannedPurchases: Boolean = true,
     val budgets: Boolean = true,
     val rules: Boolean = true,
     val loans: Boolean = true,
@@ -440,6 +480,10 @@ data class RestoreOptions(
     val accountsAndCards: Boolean = true,
     /** Subscription tracking */
     val subscriptions: Boolean = true,
+    /** Planned spending, its funding balance, and protected savings rates */
+    val plannedSpending: Boolean = true,
+    /** Prepaid expenses and their monthly recognition schedules */
+    val prepaidExpenses: Boolean = true,
     /** Budgets (monthly limits and budget categories) */
     val budgets: Boolean = true,
     /** Smart rules and rule applications */
@@ -458,8 +502,8 @@ data class RestoreOptions(
     /** Returns `true` when every category is selected — the fast path. */
     val isAllSelected: Boolean
         get() = transactionsAndCategories && accountsAndCards && subscriptions &&
-            budgets && rules && loans && goals && exchangeRates &&
-            settingsAndPreferences && otherData
+            plannedSpending && prepaidExpenses && budgets && rules && loans && goals &&
+            exchangeRates && settingsAndPreferences && otherData
 
     /** Converts user-facing options into atomic flags for the importer. */
     fun toFlags(): RestoreFlags = RestoreFlags(
@@ -469,6 +513,9 @@ data class RestoreOptions(
         cards = accountsAndCards,
         merchantMappings = accountsAndCards,
         subscriptions = subscriptions,
+        subscriptionSuggestions = subscriptions,
+        plannedPurchases = plannedSpending,
+        prepaidExpenses = prepaidExpenses,
         budgets = budgets,
         rules = rules,
         loans = loans,

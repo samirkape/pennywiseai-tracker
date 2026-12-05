@@ -181,6 +181,19 @@ class SavingsProjectionTest {
     }
 
     @Test
+    fun currentPayPeriod_usesItsReportingMonthLabel() {
+        val active = month(2026, 2, income = 1000, spent = 200, startDay = 25)
+            .copy(end = LocalDate.of(2026, 3, 24), isCurrent = true)
+        val completed = month(2026, 1, income = 1000, spent = 280, startDay = 25)
+            .copy(end = LocalDate.of(2026, 2, 24))
+        val projection = checkNotNull(computeSavingsProjection(summary(completed, active), 3, today))
+
+        assertEquals((0L..2L).map(active.month::plusMonths), projection.months.map { it.month })
+        assertEquals(1, projection.basisMonths)
+        assertTrue(projection.months.first().isCurrent)
+    }
+
+    @Test
     fun horizon_isClampedAndCounted() {
         val projection = computeSavingsProjection(
             summary = summary(month(2026, 1, income = 1000, spent = 500)),

@@ -34,7 +34,15 @@ data class TransactionBrief(
     val tag: String?,
     val linkedTransactionId: String?,
     val notes: String?,
-    val essentiality: Essentiality,
+    /** Where the spend belongs: essential, lifestyle, obligation or unknown. */
+    val spendingNature: SpendingNature,
+    /** How easily the spend could be reduced. */
+    val flexibility: SpendingFlexibility,
+    /** Who the spend was for. */
+    val beneficiary: Beneficiary,
+    /** Whether the spend repeats. One-off captures irregular spending. */
+    val recurrence: Recurrence,
+    /** How the amount behaves from month to month. */
     val behaviour: ExpenseBehaviour,
     val refundKind: RefundKind?,
     val refundMatchStatus: RefundMatchStatus?

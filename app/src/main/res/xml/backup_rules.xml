@@ -6,4 +6,6 @@
     <include domain="database" path="spendly_database-shm"/>
     <!-- User preferences -->
     <include domain="sharedpref" path="."/>
+    <exclude domain="sharedpref" path="premium_prefs.xml"/>
+    <exclude domain="sharedpref" path="monthly_report.xml"/>
 </full-backup-content>

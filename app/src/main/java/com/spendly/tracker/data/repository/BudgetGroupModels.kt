@@ -4,6 +4,7 @@ import com.spendly.tracker.data.database.entity.BudgetGroupType
 import com.spendly.tracker.data.database.entity.BudgetWithCategories
 import com.spendly.tracker.data.database.entity.TransactionWithSplits
 import java.math.BigDecimal
+import java.time.LocalDate
 
 data class BudgetCategorySpending(
     val categoryName: String,
@@ -44,12 +45,21 @@ data class BudgetOverallSummary(
     val dailyAllowance: BigDecimal,
     val daysRemaining: Int,
     val currency: String
-)
+) {
+    internal fun dailyLimitSpending(): List<Double> {
+        val spending = groups.filter { it.group.budget.groupType == BudgetGroupType.LIMIT }
+            .map { it.dailyCumulativeSpending }
+        val points = spending.maxOfOrNull { it.size } ?: 0
+        return List(points) { day -> spending.sumOf { it.getOrElse(day) { 0.0 } } }
+    }
+}
 
 data class BudgetGroupSpendingRaw(
     val budgetsWithCategories: List<BudgetWithCategories>,
     val allTransactions: List<TransactionWithSplits>,
     val prevTransactions: List<TransactionWithSplits>,
+    val periodStart: LocalDate,
+    val daysInPeriod: Int,
     val daysElapsed: Int,
     val daysRemaining: Int
 )

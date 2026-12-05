@@ -3,6 +3,7 @@ package com.spendly.tracker.receiver
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import com.spendly.tracker.BuildConfig
 import com.spendly.tracker.data.repository.BankNotificationRepository
 import com.spendly.tracker.data.repository.TransactionRepository
 import com.spendly.tracker.data.manager.SmsTransactionProcessor
@@ -41,6 +42,26 @@ class BankNotificationListenerService : NotificationListenerService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    override fun onListenerConnected() {
+        val repository = EntryPointAccessors.fromApplication(
+            applicationContext, NotificationListenerEntryPoint::class.java
+        ).bankNotificationRepository()
+        serviceScope.launch {
+            try {
+                for (notification in repository.getUnprocessed()) {
+                    if (UpiNotificationParser.supports(notification.senderAlias)) {
+                        val timestamp = notification.postedAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                        BankNotificationRetryWorker.enqueueUpi(applicationContext, notification.id, timestamp)
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to schedule pending UPI notifications")
+            }
+        }
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val packageName = sbn.packageName ?: return
 
@@ -48,14 +69,30 @@ class BankNotificationListenerService : NotificationListenerService() {
             return
         }
 
+        val senderAlias = BankNotificationConfig.senderAlias(packageName)
+        val isUpi = UpiNotificationParser.supports(senderAlias)
+        val traceUpi = BuildConfig.DEBUG && isUpi
+        if (traceUpi) Log.d(TAG, "$senderAlias notification received")
+
         // Skip group summaries to avoid duplicate processing
         if ((sbn.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY) != 0) {
+            if (traceUpi) Log.d(TAG, "$senderAlias notification ignored: group summary")
             return
         }
 
-        val body = BankNotificationConfig.extractMessage(sbn.notification)
+        val timestamp = sbn.postTime
+        val body = BankNotificationConfig.extractMessage(sbn.notification, includeTitle = isUpi)
         if (body.isBlank()) {
+            if (traceUpi) Log.d(TAG, "$senderAlias notification rejected: empty text")
             return
+        }
+
+        if (isUpi) {
+            if (UpiNotificationParser.parse(body, senderAlias, timestamp) == null) {
+                if (traceUpi) Log.d(TAG, "$senderAlias notification rejected by parser")
+                return
+            }
+            if (traceUpi) Log.d(TAG, "$senderAlias notification parsed")
         }
 
         val entryPoint = EntryPointAccessors.fromApplication(
@@ -65,8 +102,6 @@ class BankNotificationListenerService : NotificationListenerService() {
         val processor = entryPoint.smsTransactionProcessor()
         val notificationRepository = entryPoint.bankNotificationRepository()
         val transactionRepository = entryPoint.transactionRepository()
-        val senderAlias = BankNotificationConfig.senderAlias(packageName)
-        val timestamp = sbn.postTime
 
         serviceScope.launch {
             var notificationId: Long? = null
@@ -79,6 +114,12 @@ class BankNotificationListenerService : NotificationListenerService() {
                 ).takeIf { it > 0 }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to store bank notification", e)
+            }
+
+            if (isUpi) {
+                notificationId?.let { BankNotificationRetryWorker.enqueueUpi(applicationContext, it, timestamp) }
+                if (traceUpi && notificationId != null) Log.d(TAG, "$senderAlias notification queued")
+                return@launch
             }
 
             try {

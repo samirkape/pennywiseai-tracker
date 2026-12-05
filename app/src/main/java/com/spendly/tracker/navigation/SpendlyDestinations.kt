@@ -33,6 +33,12 @@ object Transactions
 object Settings
 
 @Serializable
+object MonthlyReport
+
+@Serializable
+object ReportCashFlow
+
+@Serializable
 object Categories
 
 @Serializable
@@ -71,6 +77,9 @@ data class MerchantDetail(val merchant: String)
 data class AddTransaction(
     val unrecognizedSmsId: Long = -1L,
     val initialTab: Int = 0,
+    val sharedText: String = "",
+    val plannedPurchaseId: String = "",
+    val renewPrepaidPlanId: Long = -1L,
 )
 
 @Serializable
@@ -89,7 +98,10 @@ object Faq
 object Rules
 
 @Serializable
-data class CreateRule(val ruleId: String? = null)
+data class CreateRule(
+    val ruleId: String? = null,
+    val sourceTransactionId: Long? = null,
+)
 
 @Serializable
 object QuickKeywordRules
@@ -112,6 +124,9 @@ object Subscriptions
 
 @Serializable
 object PrepaidExpenses
+
+@Serializable
+data class PrepaidPlan(val planId: Long)
 
 @Serializable
 data class BudgetGroupEdit(val groupId: Long = -1L)

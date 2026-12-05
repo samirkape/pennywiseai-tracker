@@ -10,7 +10,7 @@ import com.spendly.tracker.data.preferences.UserPreferencesRepository
 import com.spendly.tracker.data.repository.SalaryMonthOverrideRepository
 import com.spendly.tracker.data.repository.TransactionRepository
 import com.spendly.tracker.domain.service.SalaryPayPeriodDetector
-import com.spendly.tracker.presentation.common.getDateRangeForYearMonthNavigation
+import com.spendly.tracker.presentation.common.getDateRangeForYearMonth
 import com.spendly.tracker.ui.screens.analytics.SAVINGS_PROJECTION_DEFAULT_HORIZON
 import com.spendly.tracker.ui.screens.analytics.SAVINGS_RATE_DEFAULT_WINDOW
 import com.spendly.tracker.ui.screens.analytics.SavingsCustomRange
@@ -24,13 +24,16 @@ import com.spendly.tracker.worker.SavingsGoalReminderWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -205,9 +208,11 @@ class SavingsViewModel @Inject constructor(
         applySavingsGoals(_savingsGoals.value.upsert(goal))
     }
 
-    /** Removes a goal; the last remaining goal cannot be deleted. */
+    /** Removes a custom goal and keeps a usable savings goal selected. */
     fun deleteSavingsGoal(goalId: String) {
-        applySavingsGoals(_savingsGoals.value.remove(goalId))
+        val goals = _savingsGoals.value
+        val updated = goals.remove(goalId)
+        if (updated != goals) applySavingsGoals(updated)
     }
 
     /** Adds money set aside for [goalId] without changing the active goal. */
@@ -356,25 +361,6 @@ class SavingsViewModel @Inject constructor(
         }
     }
 
-    private fun savingsMonthRanges(
-        window: Int,
-        usesCalendar: Boolean,
-        nav: SavingsNav,
-        endMonth: YearMonth = YearMonth.now(),
-    ): List<Pair<YearMonth, Pair<LocalDate, LocalDate>>> =
-        (window - 1 downTo 0).map { back ->
-            val ym = endMonth.minusMonths(back.toLong())
-            ym to getDateRangeForYearMonthNavigation(
-                yearMonth = ym,
-                useCalendarMonth = usesCalendar,
-                monthStartDay = nav.monthStartDay,
-                monthStartOverrides = nav.overrides,
-                useFixedBudgetPeriodEnd = nav.fixedPeriodEnd,
-                budgetPeriodEndDay = nav.periodEndDay,
-                salaryDayAdjustment = nav.salaryDayAdjustment,
-            )
-        }
-
     /** Income vs. spending for the last N months, independent of the Analytics period. */
     val savingsRate: StateFlow<SavingsRateSummary> = combine(
         combine(_savingsWindowMonths, _savingsCustomRange) { window, range -> window to range },
@@ -387,25 +373,29 @@ class SavingsViewModel @Inject constructor(
             navBudgetPeriodEndDay,
             navSalaryDayAdjustment,
         ) { a, b, c, d, e -> SavingsNav(a, b, c, d, e) },
-        useFinancialMonth,
-    ) { windowAndRange, currency, unified, nav, financial ->
-        SavingsInputs(windowAndRange.first, currency, unified, nav, financial, windowAndRange.second)
+        combine(useFinancialMonth, savingsDates()) { financial, date -> financial to date },
+    ) { windowAndRange, currency, unified, nav, modeAndDate ->
+        val (window, range) = windowAndRange
+        val (financial, today) = modeAndDate
+        SavingsInputs(window, currency, unified, nav, financial, range, today)
     }.flatMapLatest { input ->
         val ranges = savingsMonthRanges(
-            input.window,
-            !input.useFinancialMonth,
-            input.nav,
-            input.customRange?.resolvedEnd() ?: YearMonth.now(),
+            window = input.window,
+            usesCalendar = !input.useFinancialMonth,
+            nav = input.nav,
+            today = input.today,
+            customRange = input.customRange,
         )
+        val currentMonth = ranges.lastOrNull { (_, dates) -> input.today in dates.first..dates.second }?.first
         transactionRepository.getNetTransactionsBetweenDates(
             startDate = ranges.minOf { it.second.first },
-            endDate = ranges.maxOf { it.second.second },
+            endDate = minOf(input.today, ranges.maxOf { it.second.second }),
         ).mapLatest { all ->
             val txs = if (input.unified) all else all.filter { it.currency == input.currency }
             val months = computeMonthlySavingsRates(
                 transactions = txs,
                 ranges = ranges,
-                currentMonth = YearMonth.now(),
+                currentMonth = currentMonth,
                 amountOf = { tx ->
                     if (input.unified) {
                         currencyConversionService.convertAmount(tx.amount, tx.currency, input.currency)
@@ -416,7 +406,7 @@ class SavingsViewModel @Inject constructor(
             )
             SavingsRateSummary(
                 months = months,
-                windowMonths = input.window,
+                windowMonths = ranges.size,
                 customRange = input.customRange,
                 currency = input.currency,
             )
@@ -696,7 +686,7 @@ private data class GoalActualsQuery(
     val unified: Boolean,
 )
 
-private data class SavingsNav(
+internal data class SavingsNav(
     val monthStartDay: Int,
     val overrides: Map<String, Int>,
     val fixedPeriodEnd: Boolean,
@@ -705,11 +695,52 @@ private data class SavingsNav(
         DateRangeUtils.SalaryDayAdjustment.EXACT,
 )
 
+internal fun savingsDates() = flow {
+    while (true) {
+        emit(LocalDate.now())
+        delay(60_000)
+    }
+}.distinctUntilChanged()
+
+internal fun savingsMonthRanges(
+    window: Int,
+    usesCalendar: Boolean,
+    nav: SavingsNav,
+    today: LocalDate,
+    customRange: SavingsCustomRange? = null,
+): List<Pair<YearMonth, Pair<LocalDate, LocalDate>>> {
+    fun rangeFor(month: YearMonth) = getDateRangeForYearMonth(
+        yearMonth = month,
+        monthStartDay = nav.monthStartDay,
+        useFinancialMonth = !usesCalendar,
+        monthStartOverrides = nav.overrides,
+        useFixedBudgetPeriodEnd = nav.fixedPeriodEnd,
+        budgetPeriodEndDay = nav.periodEndDay,
+        salaryDayAdjustment = nav.salaryDayAdjustment,
+    )
+
+    val calendarMonth = YearMonth.from(today)
+    // A pay period can start before or after the first day of its named month.
+    val latestStartedMonth = if (usesCalendar) {
+        calendarMonth
+    } else {
+        generateSequence(calendarMonth.plusMonths(1)) { it.minusMonths(1) }
+            .first { !rangeFor(it).first.isAfter(today) }
+    }
+    val endMonth = customRange?.resolvedEnd(latestStartedMonth) ?: latestStartedMonth
+    val monthCount = customRange?.windowMonths(latestStartedMonth) ?: window
+    return (monthCount - 1 downTo 0).map { offset ->
+        val month = endMonth.minusMonths(offset.toLong())
+        month to rangeFor(month)
+    }
+}
+
 private data class SavingsInputs(
     val window: Int,
     val currency: String,
     val unified: Boolean,
     val nav: SavingsNav,
     val useFinancialMonth: Boolean,
-    val customRange: SavingsCustomRange? = null,
+    val customRange: SavingsCustomRange?,
+    val today: LocalDate,
 )

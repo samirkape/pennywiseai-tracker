@@ -1,10 +1,13 @@
 package com.spendly.tracker.connector.data.analysis
 
-import com.spendly.tracker.connector.domain.Essentiality
+import com.spendly.tracker.connector.domain.Beneficiary
 import com.spendly.tracker.connector.domain.ExpenseBehaviour
 import com.spendly.tracker.connector.domain.FinancialType
 import com.spendly.tracker.connector.domain.PaymentMethod
+import com.spendly.tracker.connector.domain.Recurrence
 import com.spendly.tracker.connector.domain.RefundKind
+import com.spendly.tracker.connector.domain.SpendingFlexibility
+import com.spendly.tracker.connector.domain.SpendingNature
 import com.spendly.tracker.data.database.entity.LoanDirection
 import com.spendly.tracker.data.database.entity.TransactionEntity
 import com.spendly.tracker.data.database.entity.TransactionType
@@ -166,46 +169,121 @@ object TransactionClassifier {
     }
 
     /**
-     * How essential a row is, and how its amount behaves.
+     * How the row fits the user's life across the four independent dimensions:
+     * nature, flexibility, beneficiary and recurrence.
      *
-     * The category carries the decision. The merchant only breaks the tie for
-     * categories the app does not know about.
+     * The category carries the decision for ordinary spending. The merchant only
+     * overrides it when the merchant makes the answer clearer, and a marketplace
+     * such as Amazon deliberately stays unknown because the purchased item, not
+     * the platform, decides whether it was essential or lifestyle.
      */
-    fun essentialityOf(
-        transaction: TransactionEntity,
-        type: FinancialType
-    ): Essentiality = when (type) {
-        FinancialType.EXPENSE -> SpendingCategoryClassifier.essentiality(transaction.category)
-        FinancialType.INVESTMENT -> Essentiality.INVESTMENT
-        FinancialType.LOAN_PAYMENT -> Essentiality.FINANCIAL_COMMITMENT
-        FinancialType.TRANSFER ->
-            if (isCreditCardSettlement(transaction)) Essentiality.FINANCIAL_COMMITMENT
-            else Essentiality.UNKNOWN
-        else -> Essentiality.UNKNOWN
-    }
-
-    /** How the amount of a row behaves from month to month. */
-    fun behaviourOf(
+    fun classificationOf(
         transaction: TransactionEntity,
         type: FinancialType,
-        merchantOccurrences: Int
-    ): ExpenseBehaviour = when (type) {
-        FinancialType.EXPENSE -> SpendingCategoryClassifier.behaviour(
+        merchantOccurrences: Int,
+        merchant: String = transaction.merchantName
+    ): SpendingClassification {
+        val inferred = inferredClassificationOf(
+            transaction = transaction,
+            type = type,
+            merchantOccurrences = merchantOccurrences,
+            merchant = merchant
+        )
+        // A stored override always wins, field by field. This is what makes a
+        // correction survive reparse passes and future brief generations.
+        return inferred.copy(
+            nature = transaction.spendingNatureOverride ?: inferred.nature,
+            flexibility = transaction.spendingFlexibilityOverride ?: inferred.flexibility,
+            beneficiary = transaction.beneficiaryOverride ?: inferred.beneficiary,
+            recurrence = transaction.recurrenceOverride ?: inferred.recurrence,
+            subcategory = transaction.subcategoryOverride ?: inferred.subcategory
+        )
+    }
+
+    /** The classifier's own answer, before any user override is applied. */
+    fun inferredClassificationOf(
+        transaction: TransactionEntity,
+        type: FinancialType,
+        merchantOccurrences: Int,
+        merchant: String = transaction.merchantName
+    ): SpendingClassification = when (type) {
+        FinancialType.EXPENSE -> SpendingCategoryClassifier.classify(
             category = transaction.category,
+            merchant = merchant,
             occurrences = merchantOccurrences
         )
 
-        FinancialType.INVESTMENT ->
-            if (merchantOccurrences >= RECURRING_OCCURRENCES) ExpenseBehaviour.FIXED
-            else ExpenseBehaviour.VARIABLE
+        FinancialType.INVESTMENT -> SpendingClassification(
+            nature = SpendingNature.INVESTMENT,
+            flexibility = SpendingFlexibility.NON_DISCRETIONARY,
+            beneficiary = Beneficiary.SELF,
+            recurrence = if (merchantOccurrences >= RECURRING_OCCURRENCES) {
+                Recurrence.RECURRING
+            } else {
+                Recurrence.UNKNOWN
+            },
+            behaviour = if (merchantOccurrences >= RECURRING_OCCURRENCES) {
+                ExpenseBehaviour.FIXED
+            } else {
+                ExpenseBehaviour.VARIABLE
+            },
+            subcategory = "investments"
+        )
 
-        FinancialType.LOAN_PAYMENT -> ExpenseBehaviour.FIXED
-        FinancialType.TRANSFER ->
-            if (isCreditCardSettlement(transaction)) ExpenseBehaviour.FIXED
-            else ExpenseBehaviour.UNKNOWN
+        FinancialType.LOAN_PAYMENT -> SpendingClassification(
+            nature = SpendingNature.OBLIGATION,
+            flexibility = SpendingFlexibility.NON_DISCRETIONARY,
+            beneficiary = Beneficiary.UNKNOWN,
+            recurrence = Recurrence.RECURRING,
+            behaviour = ExpenseBehaviour.FIXED,
+            subcategory = "loan_payment"
+        )
 
-        else -> ExpenseBehaviour.UNKNOWN
+        FinancialType.TRANSFER -> if (isCreditCardSettlement(transaction)) {
+            SpendingClassification(
+                nature = SpendingNature.OBLIGATION,
+                flexibility = SpendingFlexibility.NON_DISCRETIONARY,
+                beneficiary = Beneficiary.UNKNOWN,
+                recurrence = Recurrence.RECURRING,
+                behaviour = ExpenseBehaviour.FIXED,
+                subcategory = "credit_card_payment"
+            )
+        } else {
+            transferClassification(transaction, merchant, merchantOccurrences)
+        }
+
+        else -> UNCLASSIFIED
     }
+
+    /**
+     * A transfer is not spending, but a recognised commitment such as regular
+     * family support still needs its obligation and beneficiary labels.
+     */
+    private fun transferClassification(
+        transaction: TransactionEntity,
+        merchant: String,
+        merchantOccurrences: Int
+    ): SpendingClassification {
+        val classified = SpendingCategoryClassifier.classify(
+            transaction.category,
+            merchant,
+            merchantOccurrences
+        )
+        return if (classified.nature == SpendingNature.OBLIGATION) {
+            classified
+        } else {
+            UNCLASSIFIED
+        }
+    }
+
+    private val UNCLASSIFIED = SpendingClassification(
+        nature = SpendingNature.UNKNOWN,
+        flexibility = SpendingFlexibility.UNKNOWN,
+        beneficiary = Beneficiary.UNKNOWN,
+        recurrence = Recurrence.UNKNOWN,
+        behaviour = ExpenseBehaviour.UNKNOWN,
+        subcategory = null
+    )
 
     /** True when the row settles a credit card bill rather than buying something. */
     fun isCreditCardSettlement(transaction: TransactionEntity): Boolean =

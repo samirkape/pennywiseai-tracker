@@ -33,7 +33,10 @@ class SpendBriefFormatterTest {
                 netExpense = BigDecimal("1200.00"),
                 shareOfNetSpendingPercent = 12.5,
                 transactionCount = 4,
-                essentiality = Essentiality.ESSENTIAL,
+                nature = SpendingNature.ESSENTIAL,
+                flexibility = SpendingFlexibility.SEMI_DISCRETIONARY,
+                beneficiary = Beneficiary.HOUSEHOLD,
+                recurrence = Recurrence.UNKNOWN,
                 behaviour = ExpenseBehaviour.VARIABLE
             )
         ),
@@ -131,7 +134,12 @@ class SpendBriefFormatterTest {
         assertTrue(brief.contains("gross_expense: 40733.00"))
         assertTrue(brief.contains("refunds_received: 1500.00"))
         assertTrue(brief.contains("net_expense: 39233.00"))
-        assertTrue(brief.contains("- Groceries | 1200.00 | 0.00 | 1200.00 | 12.5 | 4 | essential | variable"))
+        assertTrue(
+            brief.contains(
+                "- Groceries | 1200.00 | 0.00 | 1200.00 | 12.5 | 4 | essential | " +
+                    "semi_discretionary | household | unknown | variable"
+            )
+        )
     }
 
     @Test
@@ -182,7 +190,10 @@ class SpendBriefFormatterTest {
                     tag = "work",
                     linkedTransactionId = null,
                     notes = null,
-                    essentiality = Essentiality.DISCRETIONARY,
+                    spendingNature = SpendingNature.LIFESTYLE,
+                    flexibility = SpendingFlexibility.DISCRETIONARY,
+                    beneficiary = Beneficiary.UNKNOWN,
+                    recurrence = Recurrence.UNKNOWN,
                     behaviour = ExpenseBehaviour.VARIABLE,
                     refundKind = null,
                     refundMatchStatus = null
@@ -202,7 +213,10 @@ class SpendBriefFormatterTest {
                     tag = null,
                     linkedTransactionId = null,
                     notes = null,
-                    essentiality = Essentiality.DISCRETIONARY,
+                    spendingNature = SpendingNature.UNKNOWN,
+                    flexibility = SpendingFlexibility.UNKNOWN,
+                    beneficiary = Beneficiary.UNKNOWN,
+                    recurrence = Recurrence.UNKNOWN,
                     behaviour = ExpenseBehaviour.VARIABLE,
                     refundKind = null,
                     refundMatchStatus = null
@@ -215,14 +229,15 @@ class SpendBriefFormatterTest {
             brief.contains(
                 "TRANSACTIONS (transaction_id | date | type | amount | currency | category | " +
                     "subcategory | merchant_original | merchant_normalized | payment_method | " +
-                    "account_alias | tag | linked_transaction_id | notes | essentiality | " +
-                    "behaviour | refund_kind | refund_status)"
+                    "account_alias | tag | linked_transaction_id | notes | nature | flexibility | " +
+                    "beneficiary | recurrence | behaviour | refund_kind | refund_status)"
             )
         )
         assertTrue(
             brief.contains(
                 "- txn_000012 | 2026-11-12 | expense | 250.00 | INR | Food | - | Blue Tokai | " +
-                    "blue tokai | UPI | Account 1 | work | - | - | discretionary | variable | - | -"
+                    "blue tokai | UPI | Account 1 | work | - | - | lifestyle | discretionary | " +
+                    "unknown | unknown | variable | - | -"
             )
         )
         assertTrue(brief.contains("| credit_card | - | - | - | - |"))
@@ -328,7 +343,11 @@ class SpendBriefFormatterTest {
                 averageMonthlySavings = BigDecimal("39500.25"),
                 savingsRatePercent = 80.1,
                 essentialRatioPercent = 55.0,
+                lifestyleRatioPercent = 35.0,
+                obligationRatioPercent = 10.0,
+                nonDiscretionaryRatioPercent = 40.0,
                 discretionaryRatioPercent = 35.0,
+                irregularSpendPercent = 12.0,
                 fixedRatioPercent = 22.0,
                 investmentRatePercent = 12.0,
                 totalInvestments = BigDecimal("23668.20"),
@@ -348,6 +367,10 @@ class SpendBriefFormatterTest {
         assertTrue(brief.contains("FINANCIAL_HEALTH"))
         assertTrue(brief.contains("median_monthly_spending: 9000.00"))
         assertTrue(brief.contains("essential_spending_ratio_percent: 55.0"))
+        assertTrue(brief.contains("lifestyle_spending_ratio_percent: 35.0"))
+        assertTrue(brief.contains("obligation_spending_ratio_percent: 10.0"))
+        assertTrue(brief.contains("non_discretionary_spending_ratio_percent: 40.0"))
+        assertTrue(brief.contains("one_off_spending_ratio_percent: 12.0"))
         assertTrue(brief.contains("provident_fund_contribution: unavailable"))
         assertTrue(brief.contains("net_worth_accumulation: unavailable"))
         assertTrue(brief.contains("SPENDING_SPIKES (month | amount | times_median)"))

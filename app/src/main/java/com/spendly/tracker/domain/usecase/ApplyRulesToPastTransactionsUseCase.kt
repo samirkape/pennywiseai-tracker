@@ -5,8 +5,7 @@ import com.spendly.tracker.domain.model.rule.TransactionRule
 import com.spendly.tracker.domain.repository.RuleRepository
 import com.spendly.tracker.domain.service.RuleEngine
 import com.spendly.tracker.data.repository.TransactionRepository
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 
 data class BatchApplyResult(
@@ -28,7 +27,7 @@ class ApplyRulesToPastTransactionsUseCase @Inject constructor(
         rule: TransactionRule,
         onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
     ): BatchApplyResult {
-        val allTransactions = transactionRepository.getAllTransactionsList()
+        val allTransactions = transactionRepository.getAllTransactions().first()
         return processTransactionsWithRule(allTransactions, rule, onProgress)
     }
 
@@ -39,7 +38,8 @@ class ApplyRulesToPastTransactionsUseCase @Inject constructor(
         rule: TransactionRule,
         onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
     ): BatchApplyResult {
-        val uncategorizedTransactions = transactionRepository.getUncategorizedTransactions()
+        val uncategorizedTransactions = transactionRepository.getAllTransactions().first()
+            .filter { it.hasUncategorizedCategory() }
         return processTransactionsWithRule(uncategorizedTransactions, rule, onProgress)
     }
 
@@ -50,7 +50,7 @@ class ApplyRulesToPastTransactionsUseCase @Inject constructor(
         onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
     ): BatchApplyResult {
         val activeRules = ruleRepository.getActiveRules()
-        val allTransactions = transactionRepository.getAllTransactionsList()
+        val allTransactions = transactionRepository.getAllTransactions().first()
 
         var totalUpdated = 0
         var totalDeleted = 0
@@ -113,6 +113,8 @@ class ApplyRulesToPastTransactionsUseCase @Inject constructor(
         rule: TransactionRule,
         onProgress: (processed: Int, total: Int) -> Unit
     ): BatchApplyResult {
+        // A manual run applies the selected rule even when automatic processing is disabled.
+        val selectedRules = listOf(rule.copy(isActive = true))
         var totalUpdated = 0
         var totalDeleted = 0
         val errors = mutableListOf<String>()
@@ -133,7 +135,7 @@ class ApplyRulesToPastTransactionsUseCase @Inject constructor(
                 val shouldBlock = ruleEngine.shouldBlockTransaction(
                     transaction,
                     smsBody,
-                    listOf(rule)
+                    selectedRules
                 ) != null
 
                 if (shouldBlock) {
@@ -146,7 +148,7 @@ class ApplyRulesToPastTransactionsUseCase @Inject constructor(
                     val (updatedTransaction, ruleApplications) = ruleEngine.evaluateRules(
                         transaction,
                         smsBody,
-                        listOf(rule)
+                        selectedRules
                     )
 
                     // If transaction was modified, update it
@@ -178,10 +180,12 @@ class ApplyRulesToPastTransactionsUseCase @Inject constructor(
         rule: TransactionRule,
         maxSamples: Int = 20
     ): DryRunResult {
-        val allTransactions = transactionRepository.getAllTransactionsList()
+        val allTransactions = transactionRepository.getAllTransactions().first()
+        val selectedRules = listOf(rule.copy(isActive = true))
         val diffs = mutableListOf<TransactionDiff>()
         var totalMatched = 0
         var totalWouldBlock = 0
+        var totalUncategorizedMatched = 0
 
         for (transaction in allTransactions) {
             if (transaction.isDeleted) continue
@@ -189,12 +193,13 @@ class ApplyRulesToPastTransactionsUseCase @Inject constructor(
             val smsBody = transaction.smsBody
 
             val wouldBlock = ruleEngine.shouldBlockTransaction(
-                transaction, smsBody, listOf(rule)
+                transaction, smsBody, selectedRules
             ) != null
 
             if (wouldBlock) {
                 totalWouldBlock++
                 totalMatched++
+                if (transaction.hasUncategorizedCategory()) totalUncategorizedMatched++
                 if (diffs.size < maxSamples) {
                     diffs.add(TransactionDiff(original = transaction, modified = null, isBlock = true))
                 }
@@ -202,11 +207,12 @@ class ApplyRulesToPastTransactionsUseCase @Inject constructor(
             }
 
             val (updated, applications) = ruleEngine.evaluateRules(
-                transaction, smsBody, listOf(rule)
+                transaction, smsBody, selectedRules
             )
 
             if (applications.isNotEmpty()) {
                 totalMatched++
+                if (transaction.hasUncategorizedCategory()) totalUncategorizedMatched++
                 if (diffs.size < maxSamples) {
                     diffs.add(TransactionDiff(original = transaction, modified = updated, isBlock = false))
                 }
@@ -218,16 +224,21 @@ class ApplyRulesToPastTransactionsUseCase @Inject constructor(
             totalMatched = totalMatched,
             totalWouldBlock = totalWouldBlock,
             totalWouldUpdate = totalMatched - totalWouldBlock,
+            totalUncategorizedMatched = totalUncategorizedMatched,
             samples = diffs
         )
     }
 }
+
+private fun TransactionEntity.hasUncategorizedCategory(): Boolean =
+    category.isBlank() || category.equals("Others", ignoreCase = true)
 
 data class DryRunResult(
     val totalScanned: Int,
     val totalMatched: Int,
     val totalWouldBlock: Int,
     val totalWouldUpdate: Int,
+    val totalUncategorizedMatched: Int,
     val samples: List<TransactionDiff>
 )
 

@@ -39,7 +39,7 @@ private fun subFilledColors() = TextFieldDefaults.colors(
     focusedIndicatorColor = Color.Transparent,
     unfocusedIndicatorColor = Color.Transparent,
     focusedLabelColor = MaterialTheme.colorScheme.primary,
-    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(0.7f),
+    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
     disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     disabledIndicatorColor = Color.Transparent,
     disabledLabelColor = MaterialTheme.colorScheme.primary,
@@ -134,7 +134,8 @@ fun SubscriptionTabContent(
                     modifier = Modifier.width(130.dp)
                 ) {
                     TextField(
-                        value = "${CurrencyFormatter.getCurrencySymbol(uiState.currency)} ${uiState.currency}",
+                        value = uiState.currency,
+                        textStyle = MaterialTheme.typography.bodyMedium,
                         onValueChange = {},
                         readOnly = true,
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showCurrencyMenu) },
@@ -163,7 +164,7 @@ fun SubscriptionTabContent(
                     value = uiState.amount,
                     onValueChange = viewModel::updateSubscriptionAmount,
                     label = { Text("Amount *", fontWeight = FontWeight.SemiBold) },
-                    textStyle = MaterialTheme.typography.headlineSmall,
+                    textStyle = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     isError = uiState.amountError != null,
                     supportingText = uiState.amountError?.let { { Text(it) } },
@@ -252,7 +253,7 @@ fun SubscriptionTabContent(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             Text(
-                                text = uiState.nextPaymentDate.format(DateTimeFormatter.ofPattern("dd MMMM")),
+                                text = uiState.nextPaymentDate.format(DateTimeFormatter.ofPattern("dd MMM")),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,

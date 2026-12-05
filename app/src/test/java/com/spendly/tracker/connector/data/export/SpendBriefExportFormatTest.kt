@@ -2,10 +2,13 @@ package com.spendly.tracker.connector.data.export
 
 import com.spendly.tracker.connector.domain.AnalysisWindow
 import com.spendly.tracker.connector.domain.DataQualityReport
-import com.spendly.tracker.connector.domain.Essentiality
+import com.spendly.tracker.connector.domain.Beneficiary
 import com.spendly.tracker.connector.domain.ExpenseBehaviour
 import com.spendly.tracker.connector.domain.FinancialType
 import com.spendly.tracker.connector.domain.PaymentMethod
+import com.spendly.tracker.connector.domain.Recurrence
+import com.spendly.tracker.connector.domain.SpendingFlexibility
+import com.spendly.tracker.connector.domain.SpendingNature
 import com.spendly.tracker.connector.domain.SpendAnalysis
 import com.spendly.tracker.connector.domain.TransactionBrief
 import kotlinx.serialization.json.Json
@@ -83,7 +86,10 @@ class SpendBriefExportFormatTest {
             tag = null,
             linkedTransactionId = null,
             notes = null,
-            essentiality = Essentiality.DISCRETIONARY,
+            spendingNature = SpendingNature.LIFESTYLE,
+            flexibility = SpendingFlexibility.DISCRETIONARY,
+            beneficiary = Beneficiary.UNKNOWN,
+            recurrence = Recurrence.UNKNOWN,
             behaviour = ExpenseBehaviour.VARIABLE,
             refundKind = null,
             refundMatchStatus = null
@@ -110,6 +116,31 @@ class SpendBriefExportFormatTest {
         assertEquals("UPI", row["payment_method"]!!.jsonPrimitive.content)
         assertEquals("Blue Tokai", row["merchant_original"]!!.jsonPrimitive.content)
         assertEquals("blue tokai", row["merchant_normalized"]!!.jsonPrimitive.content)
+        assertEquals("lifestyle", row["nature"]!!.jsonPrimitive.content)
+        assertEquals("discretionary", row["flexibility"]!!.jsonPrimitive.content)
+        assertEquals("unknown", row["beneficiary"]!!.jsonPrimitive.content)
+        assertEquals("unknown", row["recurrence"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun jsonExportCarriesTheClassificationRollups() {
+        val json = Json.parseToJsonElement(
+            SpendBriefJsonFormatter.format(
+                analysis.copy(
+                    natureTotals = listOf(
+                        com.spendly.tracker.connector.domain.NatureSpend(
+                            SpendingNature.ESSENTIAL,
+                            BigDecimal("4500.00"),
+                            12
+                        )
+                    )
+                )
+            )
+        ).jsonObject
+
+        val nature = json["by_spending_nature"]!!.jsonArray.single().jsonObject
+        assertEquals("essential", nature["nature"]!!.jsonPrimitive.content)
+        assertEquals("4500.00", nature["net_expense"]!!.jsonPrimitive.content)
     }
 
     @Test

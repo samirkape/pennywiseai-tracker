@@ -1,0 +1,4 @@
+<resources>
+    <string name="plus_billing_offer_unavailable">The Spendly Plus price is unavailable. Please try again.</string>
+    <string name="plus_billing_purchase_failed">Google Play couldn’t complete the purchase. Please try again.</string>
+</resources>

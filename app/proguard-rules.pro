@@ -46,6 +46,9 @@
 -keep class androidx.compose.** { *; }
 -dontwarn androidx.compose.**
 
+# Glance persists widget class names and uses them to identify widget types.
+-keep,allowshrinking class com.spendly.tracker.widget.** extends androidx.glance.appwidget.GlanceAppWidget
+
 # Kotlin Serialization
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt

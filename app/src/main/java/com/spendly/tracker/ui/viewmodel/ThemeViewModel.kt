@@ -61,7 +61,10 @@ class ThemeViewModel @Inject constructor(
 
     fun updateThemeStyle(themeStyle: ThemeStyle) {
         viewModelScope.launch {
-            userPreferencesRepository.updateThemeStyle(themeStyle)
+            userPreferencesRepository.updateThemeStyle(
+                themeStyle,
+                dynamicColor = themeStyle == ThemeStyle.DYNAMIC,
+            )
         }
     }
 

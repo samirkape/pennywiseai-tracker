@@ -7,7 +7,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.spendly.tracker.core.Constants
 import com.spendly.tracker.ui.theme.Dimensions
 
 /**
@@ -37,13 +36,11 @@ data class WindowSizeInfo(val widthSizeClass: WindowWidthSizeClass) {
         }
 
     /**
-     * Bottom padding to add to scrollable content to clear the bottom navigation bar
-     * and the ad banner (when ads are enabled).
+     * Bottom padding to clear the bottom navigation bar.
      * Returns 0dp when NavigationRail is active (no bottom bar present).
      */
     val bottomNavBarPadding: Dp
-        get() = if (useNavigationRail) 0.dp
-                else Dimensions.Component.bottomBarHeight + if (Constants.Ads.ENABLED) 50.dp else 0.dp
+        get() = if (useNavigationRail) 0.dp else Dimensions.Component.bottomBarHeight
 
     /**
      * Recommended maximum width for content containers so text lines don't become

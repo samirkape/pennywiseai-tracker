@@ -8,7 +8,9 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.spendly.tracker.domain.model.HomeTile
 import com.spendly.tracker.ui.screens.savings.SavingsGoalDefinition
 import com.spendly.tracker.ui.screens.savings.SavingsGoals
 import com.spendly.tracker.ui.screens.savings.decodeSavingsGoals
@@ -18,6 +20,7 @@ import com.spendly.tracker.ui.screens.savings.normalizeSavingsGoals
 import com.spendly.tracker.utils.DateRangeUtils
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -72,6 +75,8 @@ class UserPreferencesRepository @Inject constructor(
         val LAST_SCAN_TIMESTAMP = longPreferencesKey("last_scan_timestamp")
         val LAST_SCAN_PERIOD = intPreferencesKey("last_scan_period")
         val BASE_CURRENCY = stringPreferencesKey("base_currency")
+        val STATEMENT_COLUMN_MAPPINGS = stringPreferencesKey("statement_column_mappings")
+        val HIDDEN_HOME_TILES = stringSetPreferencesKey("hidden_home_tiles")
 
         // App Lock preferences
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
@@ -116,6 +121,10 @@ class UserPreferencesRepository @Inject constructor(
 
         // Analytics Chart Type
         val ANALYTICS_CHART_TYPE = stringPreferencesKey("analytics_chart_type")
+        val ANALYTICS_SELECTED_PERIOD = stringPreferencesKey("analytics_selected_period")
+        val ANALYTICS_CUSTOM_RANGE_START = longPreferencesKey("analytics_custom_range_start")
+        val ANALYTICS_CUSTOM_RANGE_END = longPreferencesKey("analytics_custom_range_end")
+        val ANALYTICS_CUSTOM_RANGE_ENDS_NOW = booleanPreferencesKey("analytics_custom_range_ends_now")
         val SAVINGS_RATE_CUSTOM_MONTHS = intPreferencesKey("savings_rate_custom_months")
         val SAVINGS_RATE_WINDOW_MONTHS = intPreferencesKey("savings_rate_window_months")
         val SAVINGS_RATE_RANGE_START = stringPreferencesKey("savings_rate_range_start")
@@ -302,6 +311,31 @@ class UserPreferencesRepository @Inject constructor(
             preferences[PreferencesKeys.BASE_CURRENCY] ?: "INR"
         }
 
+    val hiddenHomeTiles: Flow<Set<HomeTile>> = context.dataStore.data
+        .map { preferences ->
+            val hiddenKeys = preferences[PreferencesKeys.HIDDEN_HOME_TILES].orEmpty()
+            HomeTile.entries.filterTo(mutableSetOf()) { it.preferenceKey in hiddenKeys }
+        }
+        .distinctUntilChanged()
+
+    suspend fun toggleHomeTile(tile: HomeTile) {
+        context.dataStore.edit { preferences ->
+            val hiddenKeys = preferences[PreferencesKeys.HIDDEN_HOME_TILES].orEmpty().toMutableSet()
+            if (!hiddenKeys.remove(tile.preferenceKey)) {
+                hiddenKeys.add(tile.preferenceKey)
+            }
+            preferences[PreferencesKeys.HIDDEN_HOME_TILES] = hiddenKeys
+        }
+    }
+
+    /** Saved column mappings for statement spreadsheet imports (JSON). */
+    val statementColumnMappings: Flow<String?> = context.dataStore.data
+        .map { it[PreferencesKeys.STATEMENT_COLUMN_MAPPINGS] }
+
+    suspend fun setStatementColumnMappings(json: String) {
+        context.dataStore.edit { it[PreferencesKeys.STATEMENT_COLUMN_MAPPINGS] = json }
+    }
+
     val unifiedCurrencyMode: Flow<Boolean> = context.dataStore.data
         .map { preferences ->
             preferences[PreferencesKeys.UNIFIED_CURRENCY_MODE] ?: false
@@ -334,9 +368,10 @@ class UserPreferencesRepository @Inject constructor(
         }
     }
 
-    suspend fun updateThemeStyle(themeStyle: ThemeStyle) {
+    suspend fun updateThemeStyle(themeStyle: ThemeStyle, dynamicColor: Boolean? = null) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.THEME_STYLE] = themeStyle.name
+            if (dynamicColor != null) preferences[PreferencesKeys.DYNAMIC_COLOR_ENABLED] = dynamicColor
         }
     }
 
@@ -742,6 +777,47 @@ class UserPreferencesRepository @Inject constructor(
 
     fun getAnalyticsChartType(): Flow<String?> = context.dataStore.data
         .map { preferences -> preferences[PreferencesKeys.ANALYTICS_CHART_TYPE] }
+
+    /**
+     * Persists the analytics custom range. When [endsNow] is true the window is open-ended:
+     * [endEpochDay] is stored as today's fallback but the end keeps moving to the current day.
+     */
+    suspend fun saveAnalyticsPeriod(
+        period: String,
+        startEpochDay: Long?,
+        endEpochDay: Long?,
+        endsNow: Boolean = false,
+    ) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.ANALYTICS_SELECTED_PERIOD] = period
+            if (startEpochDay != null && endEpochDay != null) {
+                preferences[PreferencesKeys.ANALYTICS_CUSTOM_RANGE_START] = startEpochDay
+                preferences[PreferencesKeys.ANALYTICS_CUSTOM_RANGE_END] = endEpochDay
+                if (endsNow) {
+                    preferences[PreferencesKeys.ANALYTICS_CUSTOM_RANGE_ENDS_NOW] = true
+                } else {
+                    preferences.remove(PreferencesKeys.ANALYTICS_CUSTOM_RANGE_ENDS_NOW)
+                }
+            } else {
+                preferences.remove(PreferencesKeys.ANALYTICS_CUSTOM_RANGE_START)
+                preferences.remove(PreferencesKeys.ANALYTICS_CUSTOM_RANGE_END)
+                preferences.remove(PreferencesKeys.ANALYTICS_CUSTOM_RANGE_ENDS_NOW)
+            }
+        }
+    }
+
+    fun getAnalyticsPeriod(): Flow<Pair<String?, AnalyticsCustomRange?>> = context.dataStore.data
+        .map { preferences ->
+            val start = preferences[PreferencesKeys.ANALYTICS_CUSTOM_RANGE_START]
+            val end = preferences[PreferencesKeys.ANALYTICS_CUSTOM_RANGE_END]
+            val endsNow = preferences[PreferencesKeys.ANALYTICS_CUSTOM_RANGE_ENDS_NOW] ?: false
+            val range = if (start != null && end != null) {
+                AnalyticsCustomRange(start, end, endsNow)
+            } else {
+                null
+            }
+            preferences[PreferencesKeys.ANALYTICS_SELECTED_PERIOD] to range
+        }
 
     suspend fun saveSavingsRateWindowMonths(months: Int) {
         context.dataStore.edit { preferences ->
@@ -1182,6 +1258,18 @@ data class SavingsPaceAlertState(
     val lastAlertAtMillis: Long = 0L,
     val lastMilestone: Int = 0,
     val deadlineNotifiedMonth: String? = null,
+)
+
+/**
+ * Persisted analytics custom range.
+ *
+ * When [endsNow] is true the range is open-ended: [endEpochDay] is only a fallback and the
+ * end is resolved to the current day each time, so the window keeps growing day by day.
+ */
+data class AnalyticsCustomRange(
+    val startEpochDay: Long,
+    val endEpochDay: Long,
+    val endsNow: Boolean = false,
 )
 
 data class UserPreferences(

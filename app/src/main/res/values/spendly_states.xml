@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="spendly_empty_headline">Nothing here yet</string>
+    <string name="spendly_empty_description">You’re set up. Your first item will appear here.</string>
+    <string name="spendly_no_results_headline">No matches</string>
+    <string name="spendly_no_results_description">Change your search or filters to see more items.</string>
+    <string name="spendly_no_activity_headline">No transactions for this day</string>
+    <string name="spendly_no_activity_description">Pick another day to see more activity.</string>
+    <string name="spendly_permission_headline">Permission needed</string>
+    <string name="spendly_state_loading">Loading</string>
+    <string name="spendly_state_retry">Try again</string>
+</resources>

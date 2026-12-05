@@ -8,6 +8,37 @@ import java.time.YearMonth
 
 class DateRangeUtilsTest {
 
+    @Test
+    fun budgetPeriodOffset_movesBackFromTheActivePayPeriod() {
+        val today = LocalDate.of(2026, 11, 22)
+        val previous = DateRangeUtils.budgetPeriodRangeForOffset(
+            today = today,
+            periodsBack = 1,
+            startDay = 25,
+            useFixedEndDay = false,
+            fixedEndDayOfMonth = 24,
+            overrides = emptyMap(),
+            adjustment = SalaryDayAdjustment.PRECEDING_WEEKDAY
+        )
+        assertEquals(LocalDate.of(2026, 9, 25) to LocalDate.of(2026, 10, 22), previous)
+    }
+
+    @Test
+    fun budgetPeriodOffset_usesNominalMonthWhenPaydaysShiftIntoNextMonth() {
+        fun range(offset: Long) = DateRangeUtils.budgetPeriodRangeForOffset(
+            today = LocalDate.of(2026, 3, 1),
+            periodsBack = offset,
+            startDay = DateRangeUtils.LAST_DAY_SENTINEL,
+            useFixedEndDay = false,
+            fixedEndDayOfMonth = 24,
+            overrides = emptyMap(),
+            adjustment = SalaryDayAdjustment.FOLLOWING_WEEKDAY,
+        )
+
+        assertEquals(LocalDate.of(2026, 2, 2) to LocalDate.of(2026, 3, 1), range(0))
+        assertEquals(LocalDate.of(2025, 12, 31) to LocalDate.of(2026, 2, 1), range(1))
+    }
+
     // Oct 25, 2026 is a Sunday; salary prepone day = Friday Oct 23 (real-world case).
     private val oct2026 = YearMonth.of(2026, 10)
     private val oct23 = LocalDate.of(2026, 10, 23)

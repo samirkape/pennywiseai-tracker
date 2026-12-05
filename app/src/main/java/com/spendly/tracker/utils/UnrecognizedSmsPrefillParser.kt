@@ -1,9 +1,12 @@
 package com.spendly.tracker.utils
 
+import com.spendly.parser.core.GenericTransactionExtractor
 import com.spendly.tracker.data.database.entity.TransactionType
 import com.spendly.tracker.data.database.entity.UnrecognizedSmsEntity
+import com.spendly.tracker.data.mapper.toEntityType
 import java.math.BigDecimal
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 
@@ -18,6 +21,7 @@ object UnrecognizedSmsPrefillParser {
         val merchant: String?,
         val dateTime: LocalDateTime,
         val transactionType: TransactionType,
+        val currency: String? = null,
         val bankNameHint: String?,
         val smsBody: String,
         val smsSender: String,
@@ -26,20 +30,35 @@ object UnrecognizedSmsPrefillParser {
     fun parse(message: UnrecognizedSmsEntity): Prefill {
         val sms = message.smsBody
         val lower = sms.lowercase()
+        val timestamp = message.receivedAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        // The generic extractor understands currency-tagged amounts and direction
+        // words better than the local heuristics below; keep those as a fallback.
+        val generic = GenericTransactionExtractor.extract(message.sender, sms, timestamp)?.transaction
+        val fallbackType = when {
+            lower.contains("credited") || lower.contains("deposited") ||
+                lower.contains("received") -> TransactionType.INCOME
+            lower.contains("card") || lower.contains("block cc") ||
+                lower.contains("block pcc") -> TransactionType.CREDIT
+            lower.contains("transfer") -> TransactionType.TRANSFER
+            lower.contains("mutual fund") || lower.contains("sip") ||
+                lower.contains("investment") -> TransactionType.INVESTMENT
+            else -> TransactionType.EXPENSE
+        }
+        val type = when {
+            generic == null -> fallbackType
+            generic.type == com.spendly.parser.core.TransactionType.INCOME -> TransactionType.INCOME
+            // Spendly keeps card spends in their own bucket even though the money went out.
+            fallbackType == TransactionType.CREDIT -> TransactionType.CREDIT
+            fallbackType == TransactionType.TRANSFER -> TransactionType.TRANSFER
+            fallbackType == TransactionType.INVESTMENT -> TransactionType.INVESTMENT
+            else -> generic.type.toEntityType()
+        }
         return Prefill(
-            amount = extractAmount(sms),
-            merchant = extractMerchantAtOn(sms),
+            amount = generic?.amount ?: extractAmount(sms),
+            merchant = generic?.merchant ?: extractMerchantAtOn(sms),
             dateTime = extractDateTime(sms) ?: message.receivedAt,
-            transactionType = when {
-                lower.contains("credited") || lower.contains("deposited") ||
-                    lower.contains("received") -> TransactionType.INCOME
-                lower.contains("card") || lower.contains("block cc") ||
-                    lower.contains("block pcc") -> TransactionType.CREDIT
-                lower.contains("transfer") -> TransactionType.TRANSFER
-                lower.contains("mutual fund") || lower.contains("sip") ||
-                    lower.contains("investment") -> TransactionType.INVESTMENT
-                else -> TransactionType.EXPENSE
-            },
+            transactionType = type,
+            currency = generic?.currency,
             bankNameHint = inferBankFromSender(message.sender),
             smsBody = sms,
             smsSender = message.sender,

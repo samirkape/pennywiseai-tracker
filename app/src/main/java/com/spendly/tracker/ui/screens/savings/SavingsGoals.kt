@@ -60,11 +60,15 @@ data class SavingsGoals(
         return copy(goals = updated, activeGoalId = normalized.id)
     }
 
+    fun canRemove(goalId: String): Boolean =
+        goalId != DEFAULT_SAVINGS_GOAL_ID && goals.any { it.id == goalId }
+
     fun remove(goalId: String): SavingsGoals {
-        if (goals.size <= 1) return this
-        val updated = goals.filterNot { it.id == goalId }
+        if (!canRemove(goalId)) return this
+        val updated = goals.filterNot { it.id == goalId }.ifEmpty { listOf(defaultSavingsGoal()) }
         val nextActive = activeGoalId.takeIf { it != goalId && updated.any { goal -> goal.id == it } }
-            ?: updated.firstOrNull()?.id
+            ?: updated.firstOrNull { it.id == DEFAULT_SAVINGS_GOAL_ID }?.id
+            ?: updated.first().id
         return copy(goals = updated, activeGoalId = nextActive)
     }
 

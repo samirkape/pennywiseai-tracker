@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.spendly.tracker.ui.screens.savings
 
 import android.Manifest
@@ -10,29 +12,40 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -40,10 +53,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
+import com.spendly.tracker.ui.effects.animateProgressFraction
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -53,11 +70,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,15 +107,12 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.spendly.tracker.R
 import com.spendly.tracker.core.Constants
 import com.spendly.tracker.ui.components.SpendlyStandardScaffold
-import com.spendly.tracker.ui.components.cards.SectionHeaderV2
 import com.spendly.tracker.ui.components.cards.SpendlyCardV2
-import com.spendly.tracker.ui.effects.overScrollVertical
-import com.spendly.tracker.ui.effects.rememberOverscrollFlingBehavior
+import com.spendly.tracker.ui.screens.analytics.savingsPeriodLabel
 import com.spendly.tracker.ui.screens.analytics.SavingsRateCard
 import com.spendly.tracker.ui.theme.Dimensions
 import com.spendly.tracker.ui.theme.Spacing
@@ -120,320 +135,406 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SavingsScreen(
-    onNavigateBack: () -> Unit = {},
-    openGoalEditor: Boolean = false,
-    onGoalEditorOpened: () -> Unit = {},
-    viewModel: SavingsViewModel = hiltViewModel(),
+internal fun SavingsScreen(
+    onNavigateBack: () -> Unit,
+    onOpenTrends: () -> Unit,
+    onOpenGoal: () -> Unit,
+    onOpenPlannedPurchases: () -> Unit,
+    viewModel: SavingsViewModel,
 ) {
-    val savingsRate by viewModel.savingsRate.collectAsStateWithLifecycle()
-    val savingsCustomMonths by viewModel.savingsCustomMonths.collectAsStateWithLifecycle()
-    val savingsProjection by viewModel.savingsProjection.collectAsStateWithLifecycle()
-    val savingsProjectionHorizon by viewModel.savingsProjectionHorizon.collectAsStateWithLifecycle()
-    val goalPlan by viewModel.goalPlan.collectAsStateWithLifecycle()
-    val goalForecast by viewModel.goalForecast.collectAsStateWithLifecycle()
-    val goalSimulation by viewModel.goalSimulation.collectAsStateWithLifecycle()
-    val extraMonthlySavings by viewModel.extraMonthlySavings.collectAsStateWithLifecycle()
-    val reminderEnabled by viewModel.savingsGoalReminderEnabled.collectAsStateWithLifecycle()
-    val reminderDays by viewModel.savingsReminderDays.collectAsStateWithLifecycle()
-    val reminderHour by viewModel.savingsReminderHour.collectAsStateWithLifecycle()
-    val savingsHistory by viewModel.savingsHistory.collectAsStateWithLifecycle()
-    val savingsGoals by viewModel.savingsGoals.collectAsStateWithLifecycle()
-    val savingsGoalsLoaded by viewModel.savingsGoalsLoaded.collectAsStateWithLifecycle()
-    val celebrationMilestone by viewModel.celebrationMilestone.collectAsStateWithLifecycle()
+    val summary by viewModel.savingsRate.collectAsStateWithLifecycle()
+    val goals by viewModel.savingsGoals.collectAsStateWithLifecycle()
+    val goalsLoaded by viewModel.savingsGoalsLoaded.collectAsStateWithLifecycle()
+    val plan by viewModel.goalPlan.collectAsStateWithLifecycle()
     val currency by viewModel.currency.collectAsStateWithLifecycle()
-    var showGoalDetails by remember { mutableStateOf(false) }
-    var goalBeingEdited by remember { mutableStateOf<SavingsGoalDefinition?>(null) }
-    var editingNewGoal by remember { mutableStateOf(false) }
-    var goalTab by remember { mutableStateOf(GoalTab.PLAN) }
-    val enhancementsEnabled = Constants.Features.SAVINGS_GOAL_ENHANCEMENTS_ENABLED
 
-    LaunchedEffect(openGoalEditor, savingsGoals.activeGoalId, savingsGoalsLoaded) {
-        if (openGoalEditor && savingsGoalsLoaded) {
-            goalBeingEdited = savingsGoals.activeGoal
-            editingNewGoal = false
-            onGoalEditorOpened()
-        }
-    }
-
-    val context = LocalContext.current
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) viewModel.setSavingsGoalReminderEnabled(true)
-    }
-    val onToggleReminder: (Boolean) -> Unit = { desired ->
-        if (!desired) {
-            viewModel.setSavingsGoalReminderEnabled(false)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            viewModel.setSavingsGoalReminderEnabled(true)
-        }
-    }
-
-    val listState = rememberLazyListState()
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
-    val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-
-    SpendlyStandardScaffold(
-        title = stringResource(R.string.savings_title),
-        onNavigateBack = onNavigateBack,
-        scrollBehavior = scrollBehavior,
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-    ) { paddingValues ->
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .overScrollVertical()
-                .background(MaterialTheme.colorScheme.background),
-            contentPadding = PaddingValues(
-                start = Dimensions.Padding.content,
-                end = Dimensions.Padding.content,
-                top = paddingValues.calculateTopPadding() + Spacing.md,
-                bottom = Spacing.xl,
-            ),
-            verticalArrangement = Arrangement.spacedBy(Spacing.md),
-            flingBehavior = rememberOverscrollFlingBehavior { listState },
-        ) {
-            item {
-                SavingsRateCard(
-                    summary = savingsRate,
-                    onWindowSelected = viewModel::applySavingsWindow,
-                    customMonths = savingsCustomMonths,
-                    onCustomMonthsChanged = viewModel::saveSavingsCustomMonths,
-                    onRangeSelected = viewModel::applySavingsRange,
-                    projection = savingsProjection,
-                    projectionHorizon = savingsProjectionHorizon,
-                    onProjectionHorizonSelected = viewModel::saveSavingsProjectionHorizon,
+    SpendlyStandardScaffold(stringResource(R.string.savings_title), onNavigateBack) { padding ->
+        SavingsPageContent(Modifier.padding(padding)) {
+            val rate = summary.averagePercent
+            val saved = summary.ratedMonths.sumOf { it.saved }
+            SpendlyCardV2(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                onClick = onOpenTrends,
+            ) {
+                Text(
+                    savingsPeriodLabel(summary),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-
-            item {
-                SectionHeaderV2(title = stringResource(R.string.savings_goal_section))
-            }
-
-            if (savingsGoals.hasMultiple || enhancementsEnabled) {
-                item {
-                    SavingsGoalSelector(
-                        goals = savingsGoals,
-                        onSelect = viewModel::selectSavingsGoal,
-                        onAdd = {
-                            goalBeingEdited = SavingsGoalDefinition(
-                                id = newSavingsGoalId(),
-                                name = "",
-                                kind = SavingsGoalKind.PERCENT,
-                                targetPercent = goalPlan.targetPercent,
-                                targetAmount = BigDecimal.ZERO,
-                                endMonth = goalPlan.endMonth,
-                            )
-                            editingNewGoal = true
-                        },
+                Spacer(Modifier.height(Spacing.xs))
+                Text(
+                    text = if (rate == null) {
+                        stringResource(R.string.savings_rate_unavailable)
+                    } else {
+                        stringResource(
+                            if (saved.signum() < 0) R.string.savings_summary_overspent else R.string.savings_summary_saved,
+                            CurrencyFormatter.formatCurrencyWhole(saved.abs(), summary.currency),
+                        )
+                    },
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (saved.signum() < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                )
+                if (rate != null) {
+                    Text(
+                        stringResource(if (rate < 0f) R.string.savings_summary_over_income else R.string.savings_summary_share,
+                        abs(rate.roundToInt())),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-
-            if (enhancementsEnabled) {
-                item {
-                    GoalTabRow(selected = goalTab, onSelect = { goalTab = it })
+                Spacer(Modifier.height(Spacing.md))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    Text(
+                        stringResource(R.string.savings_view_trends),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.primary)
                 }
             }
 
-            item {
-                if (!enhancementsEnabled || goalTab == GoalTab.PLAN) {
+            SavingsNavigationCard(stringResource(R.string.savings_goal_section), onOpenGoal) {
+                val goal = goals.activeGoal
+                if (!goalsLoaded) {
+                    Text(stringResource(R.string.savings_loading), style = MaterialTheme.typography.bodySmall)
+                } else if (goal != null) {
+                    Text(
+                        stringResource(R.string.savings_goal_overview_rate, goalDisplayName(goal), goalDeadlineLabel(goal.endMonth)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    GoalProgress(plan, currency)
+                }
+            }
+            PlannedPurchasesEntryCard(onOpenPlannedPurchases)
+        }
+    }
+    SavingsCelebration(viewModel)
+}
+
+@Composable
+internal fun SavingsTrendsScreen(onNavigateBack: () -> Unit, viewModel: SavingsViewModel) {
+    val summary by viewModel.savingsRate.collectAsStateWithLifecycle()
+    val customMonths by viewModel.savingsCustomMonths.collectAsStateWithLifecycle()
+    val projection by viewModel.savingsProjection.collectAsStateWithLifecycle()
+    val horizon by viewModel.savingsProjectionHorizon.collectAsStateWithLifecycle()
+    SpendlyStandardScaffold(stringResource(R.string.savings_trends_title), onNavigateBack) { padding ->
+        SavingsPageContent(Modifier.padding(padding)) {
+            SavingsRateCard(
+                summary = summary,
+                onWindowSelected = viewModel::applySavingsWindow,
+                customMonths = customMonths,
+                onCustomMonthsChanged = viewModel::saveSavingsCustomMonths,
+                onRangeSelected = viewModel::applySavingsRange,
+                projection = projection,
+                projectionHorizon = horizon,
+                onProjectionHorizonSelected = viewModel::saveSavingsProjectionHorizon,
+            )
+        }
+    }
+}
+
+internal enum class SavingsGoalPage(val title: Int) {
+    FORECAST(R.string.savings_goal_forecast_page),
+    SIMULATION(R.string.savings_goal_simulation_page),
+    SPEND_MORE(R.string.savings_goal_spend_more),
+    HISTORY(R.string.savings_goal_history_page),
+    REMINDERS(R.string.savings_goal_reminders_page),
+}
+
+@Composable
+internal fun SavingsGoalScreen(
+    onNavigateBack: () -> Unit,
+    onEdit: (Boolean) -> Unit,
+    onOpenPage: (SavingsGoalPage) -> Unit,
+    viewModel: SavingsViewModel,
+) {
+    val goals by viewModel.savingsGoals.collectAsStateWithLifecycle()
+    val goalsLoaded by viewModel.savingsGoalsLoaded.collectAsStateWithLifecycle()
+    val plan by viewModel.goalPlan.collectAsStateWithLifecycle()
+    val currency by viewModel.currency.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val enhancementsEnabled = Constants.Features.SAVINGS_GOAL_ENHANCEMENTS_ENABLED
+    var showDetails by rememberSaveable { mutableStateOf(false) }
+    val goal = goals.activeGoal
+
+    SpendlyStandardScaffold(
+        title = stringResource(R.string.savings_goal_section),
+        onNavigateBack = onNavigateBack,
+        snackbarHost = { SnackbarHost(snackbar) },
+        actions = {
+            IconButton(enabled = goalsLoaded && goal != null, onClick = { onEdit(false) }) {
+                Icon(Icons.Default.Edit, stringResource(R.string.savings_goal_edit_title))
+            }
+        },
+    ) { padding ->
+        SavingsPageContent(Modifier.padding(padding)) {
+            if (!goalsLoaded || goal == null) {
+                Text(stringResource(R.string.savings_loading))
+            } else {
+                SavingsGoalSelector(goals, viewModel::selectSavingsGoal, { onEdit(true) })
+                key(goal.id) {
                     SavingsGoalPlannerCard(
-                        plan = goalPlan,
+                        plan = plan,
                         currency = currency,
-                        contributions = savingsGoals.activeGoal?.contributions.orEmpty(),
-                        onRemoveContribution = { atMillis ->
-                            savingsGoals.activeGoal?.let { goal ->
-                                viewModel.removeSavingsContributionEntry(goal.id, atMillis)
-                            }
-                        },
-                        onPercentChange = viewModel::setGoalPercent,
-                        onEndMonthChange = viewModel::setGoalEndMonth,
+                        contributions = goal.contributions,
+                        onRemoveContribution = { viewModel.removeSavingsContributionEntry(goal.id, it) },
                         onRollover = viewModel::rolloverGoalToNextYear,
-                        onEditGoal = {
-                            goalBeingEdited = savingsGoals.activeGoal
-                            editingNewGoal = false
-                        },
                         onAddContribution = { amount ->
-                            savingsGoals.activeGoal?.let { goal ->
-                                viewModel.addSavingsContribution(goal.id, amount)
-                                scope.launch {
-                                    val result = snackbarHostState.showSnackbar(
-                                        message = context.getString(
-                                            R.string.savings_goal_contribution_added,
-                                            CurrencyFormatter.formatCurrencyWhole(amount, currency),
-                                        ),
-                                        actionLabel = context.getString(
-                                            R.string.savings_goal_contribution_undo,
-                                        ),
-                                        withDismissAction = true,
-                                        duration = SnackbarDuration.Long,
-                                    )
-                                    if (result == SnackbarResult.ActionPerformed) {
-                                        viewModel.removeSavingsContribution(goal.id, amount)
-                                    }
+                            viewModel.addSavingsContribution(goal.id, amount)
+                            scope.launch {
+                                val result = snackbar.showSnackbar(
+                                    message = context.getString(
+                                        R.string.savings_goal_contribution_added,
+                                        CurrencyFormatter.formatCurrencyWhole(amount, currency),
+                                    ),
+                                    actionLabel = context.getString(R.string.savings_goal_contribution_undo),
+                                    withDismissAction = true,
+                                    duration = SnackbarDuration.Long,
+                                )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    viewModel.removeSavingsContribution(goal.id, amount)
                                 }
                             }
                         },
                         showDetails = enhancementsEnabled,
-                        onShowDetails = { showGoalDetails = true },
-                    )
-                } else if (goalTab == GoalTab.FORECAST) {
-                    SavingsGoalForecastCard(
-                        forecast = goalForecast,
-                        plan = goalPlan,
-                        currency = currency,
-                    )
-                } else if (goalTab == GoalTab.WHAT_IF) {
-                    SavingsWhatIfCard(
-                        plan = goalPlan,
-                        simulation = goalSimulation,
-                        extraPerMonth = extraMonthlySavings,
-                        currency = currency,
-                        onExtraChange = viewModel::setExtraMonthlySavings,
-                    )
-                } else {
-                    SavingsGoalHistoryCard(
-                        history = savingsHistory,
-                        targetPercent = goalPlan.targetPercent,
-                        currency = currency,
-                        onClearHistory = viewModel::clearSavingsHistory,
+                        onShowDetails = { showDetails = true },
                     )
                 }
+                SavingsGoalPage.entries.forEach { page ->
+                    if (enhancementsEnabled || page == SavingsGoalPage.REMINDERS) {
+                        SavingsNavigationCard(stringResource(page.title), { onOpenPage(page) })
+                    }
+                }
             }
+        }
+    }
+    if (enhancementsEnabled && showDetails) {
+        val forecast by viewModel.goalForecast.collectAsStateWithLifecycle()
+        SavingsGoalDetailsSheet(plan, forecast, currency) { showDetails = false }
+    }
+    SavingsCelebration(viewModel)
+}
 
-            item {
-                SavingsReminderCard(
-                    enabled = reminderEnabled,
-                    selectedDays = reminderDays
-                        .map { DayOfWeek.of(it.coerceIn(1, 7)) }
-                        .toSet(),
-                    hour = reminderHour,
-                    onToggle = onToggleReminder,
-                    onDayToggle = viewModel::toggleSavingsGoalReminderDay,
-                    onHourChange = viewModel::setSavingsGoalReminderHour,
+@Composable
+internal fun SavingsGoalChildScreen(
+    page: SavingsGoalPage,
+    onNavigateBack: () -> Unit,
+    viewModel: SavingsViewModel,
+) {
+    val plan by viewModel.goalPlan.collectAsStateWithLifecycle()
+    val currency by viewModel.currency.collectAsStateWithLifecycle()
+    SpendlyStandardScaffold(stringResource(page.title), onNavigateBack) { padding ->
+        val contentModifier = Modifier.padding(padding)
+        SavingsPageContent(
+            if (page == SavingsGoalPage.SPEND_MORE) contentModifier.imePadding() else contentModifier,
+        ) {
+            when (page) {
+                SavingsGoalPage.FORECAST -> {
+                    val forecast by viewModel.goalForecast.collectAsStateWithLifecycle()
+                    SavingsGoalForecastCard(forecast, plan, currency)
+                }
+                SavingsGoalPage.SIMULATION -> {
+                    val simulation by viewModel.goalSimulation.collectAsStateWithLifecycle()
+                    val extra by viewModel.extraMonthlySavings.collectAsStateWithLifecycle()
+                    SavingsWhatIfCard(plan, simulation, extra, currency, viewModel::setExtraMonthlySavings)
+                }
+                SavingsGoalPage.SPEND_MORE -> SavingsSpendMoreCard(plan, currency)
+                SavingsGoalPage.HISTORY -> {
+                    val history by viewModel.savingsHistory.collectAsStateWithLifecycle()
+                    SavingsGoalHistoryCard(history, plan.targetPercent, currency, viewModel::clearSavingsHistory)
+                }
+                SavingsGoalPage.REMINDERS -> SavingsReminders(viewModel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavingsReminders(viewModel: SavingsViewModel) {
+    val enabled by viewModel.savingsGoalReminderEnabled.collectAsStateWithLifecycle()
+    val days by viewModel.savingsReminderDays.collectAsStateWithLifecycle()
+    val hour by viewModel.savingsReminderHour.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) viewModel.setSavingsGoalReminderEnabled(true)
+    }
+    SavingsReminderCard(
+        enabled = enabled,
+        selectedDays = days.map { DayOfWeek.of(it.coerceIn(1, 7)) }.toSet(),
+        hour = hour,
+        onToggle = { desired ->
+            if (desired && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                viewModel.setSavingsGoalReminderEnabled(desired)
+            }
+        },
+        onDayToggle = viewModel::toggleSavingsGoalReminderDay,
+        onHourChange = viewModel::setSavingsGoalReminderHour,
+    )
+}
+
+@Composable
+private fun SavingsCelebration(viewModel: SavingsViewModel) {
+    val milestone by viewModel.celebrationMilestone.collectAsStateWithLifecycle()
+    milestone?.let {
+        val plan by viewModel.goalPlan.collectAsStateWithLifecycle()
+        val currency by viewModel.currency.collectAsStateWithLifecycle()
+        MilestoneCelebrationDialog(it, plan.actualSaved, currency, viewModel::dismissCelebration)
+    }
+}
+
+@Composable
+internal fun SavingsGoalEditScreen(
+    isNew: Boolean,
+    onNavigateBack: () -> Unit,
+    viewModel: SavingsViewModel,
+) {
+    val goals by viewModel.savingsGoals.collectAsStateWithLifecycle()
+    val loaded by viewModel.savingsGoalsLoaded.collectAsStateWithLifecycle()
+    val currency by viewModel.currency.collectAsStateWithLifecycle()
+    val active = goals.activeGoal
+    if (!loaded || active == null) {
+        SpendlyStandardScaffold(stringResource(R.string.savings_goal_section), onNavigateBack) { padding ->
+            SavingsPageContent(Modifier.padding(padding)) { Text(stringResource(R.string.savings_loading)) }
+        }
+        return
+    }
+
+    val id = rememberSaveable { if (isNew) newSavingsGoalId() else active.id }
+    val goal = if (isNew) {
+        remember(id) {
+            active.copy(id = id, name = "", kind = SavingsGoalKind.PERCENT, targetAmount = BigDecimal.ZERO, contributions = emptyList())
+        }
+    } else {
+        goals.goals.firstOrNull { it.id == id }
+    }
+    var confirmRemoval by rememberSaveable { mutableStateOf(false) }
+    if (goal == null) {
+        LaunchedEffect(id) { onNavigateBack() }
+        return
+    }
+
+    SavingsGoalForm(
+        initial = goal,
+        isNew = isNew,
+        canDelete = !isNew && goals.canRemove(id),
+        currency = currency,
+        onDismiss = onNavigateBack,
+        onSave = {
+            viewModel.saveSavingsGoal(it)
+            onNavigateBack()
+        },
+        onDelete = { confirmRemoval = true },
+    )
+    if (confirmRemoval && goals.canRemove(id)) {
+        AlertDialog(
+            onDismissRequest = { confirmRemoval = false },
+            title = { Text(stringResource(R.string.savings_goal_delete_title)) },
+            text = { Text(stringResource(R.string.savings_goal_delete_text)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRemoval = false
+                    viewModel.deleteSavingsGoal(id)
+                    onNavigateBack()
+                }) {
+                    Text(stringResource(R.string.savings_goal_delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoval = false }) { Text(stringResource(R.string.common_cancel)) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SavingsGoalSelector(goals: SavingsGoals, onSelect: (String) -> Unit, onAdd: () -> Unit) {
+    val active = goals.activeGoal ?: return
+    if (!goals.hasMultiple && !Constants.Features.SAVINGS_GOAL_ENHANCEMENTS_ENABLED) {
+        Text(goalDisplayName(active), style = MaterialTheme.typography.titleLarge)
+        return
+    }
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { expanded = true }) {
+            Text(goalDisplayName(active), modifier = Modifier.weight(1f, fill = false))
+            Icon(Icons.Default.ExpandMore, contentDescription = null)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            goals.goals.forEach { goal ->
+                DropdownMenuItem(
+                    text = { Text(goalDisplayName(goal)) },
+                    trailingIcon = if (goal.id == active.id) {
+                        { Icon(Icons.Default.Check, contentDescription = null) }
+                    } else null,
+                    onClick = {
+                        expanded = false
+                        onSelect(goal.id)
+                    },
+                )
+            }
+            if (Constants.Features.SAVINGS_GOAL_ENHANCEMENTS_ENABLED) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.savings_goal_selector_add)) },
+                    onClick = {
+                        expanded = false
+                        onAdd()
+                    },
                 )
             }
         }
     }
-
-    if (enhancementsEnabled && showGoalDetails) {
-        SavingsGoalDetailsSheet(
-            plan = goalPlan,
-            forecast = goalForecast,
-            currency = currency,
-            onDismiss = { showGoalDetails = false },
-        )
-    }
-
-    goalBeingEdited?.let { goal ->
-        SavingsGoalEditorDialog(
-            initial = goal,
-            isNew = editingNewGoal,
-            canDelete = savingsGoals.hasMultiple,
-            currency = currency,
-            onDismiss = { goalBeingEdited = null },
-            onSave = { updated ->
-                goalBeingEdited = null
-                viewModel.saveSavingsGoal(updated)
-            },
-            onDelete = {
-                goalBeingEdited = null
-                viewModel.deleteSavingsGoal(goal.id)
-            },
-        )
-    }
-
-    celebrationMilestone?.let { milestone ->
-        MilestoneCelebrationDialog(
-            milestone = milestone,
-            saved = goalPlan.actualSaved,
-            currency = currency,
-            onDismiss = viewModel::dismissCelebration,
-        )
-    }
 }
 
 @Composable
-private fun SavingsGoalSelector(
-    goals: SavingsGoals,
-    onSelect: (String) -> Unit,
-    onAdd: () -> Unit,
-) {
-    val selectorDescription = stringResource(R.string.savings_goal_selector_cd)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .semantics {
-                contentDescription = selectorDescription
-            },
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        goals.goals.forEach { goal ->
-            GoalChip(
-                label = goalDisplayName(goal),
-                selected = goal.id == goals.activeGoal?.id,
-                onClick = { onSelect(goal.id) },
-            )
-        }
-        Surface(
-            onClick = onAdd,
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Text(
-                text = stringResource(R.string.savings_goal_selector_add),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
-            )
-        }
-    }
-}
-
-/** Which part of the goal experience the tabs below the selector are showing. */
-private enum class GoalTab { PLAN, FORECAST, WHAT_IF, HISTORY }
-
-private fun GoalTab.labelRes(): Int = when (this) {
-    GoalTab.PLAN -> R.string.savings_goal_tab_plan
-    GoalTab.FORECAST -> R.string.savings_goal_tab_forecast
-    GoalTab.WHAT_IF -> R.string.savings_goal_tab_what_if
-    GoalTab.HISTORY -> R.string.savings_goal_tab_history
-}
+private fun goalDeadlineLabel(month: YearMonth): String =
+    stringResource(R.string.savings_goal_planner_deadline, formatGoalMonth(month))
 
 @Composable
-private fun GoalTabRow(selected: GoalTab, onSelect: (GoalTab) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GoalTab.entries.forEach { tab ->
-            GoalChip(
-                label = stringResource(tab.labelRes()),
-                selected = tab == selected,
-                onClick = { onSelect(tab) },
-            )
+private fun GoalProgress(plan: SavingsGoalPlan, currency: String, prominent: Boolean = false) {
+    val current = plan.currentPercent
+    val status = if (plan.isFixedAmount) {
+        stringResource(
+            R.string.savings_goal_saved_amount_so_far,
+            CurrencyFormatter.formatCurrencyWhole(plan.actualSaved, currency),
+            CurrencyFormatter.formatCurrencyWhole(plan.targetAmount, currency),
+        )
+    } else {
+        val actual = when {
+            current == null -> stringResource(R.string.savings_rate_unavailable)
+            current < 0f -> stringResource(R.string.savings_goal_overspent_so_far, abs(current.roundToInt()))
+            else -> stringResource(R.string.savings_history_rate, current.roundToInt())
         }
+        stringResource(
+            R.string.savings_goal_overview_rate,
+            actual,
+            stringResource(R.string.savings_goal_target_short, plan.targetPercent),
+        )
+    }
+    Text(
+        status,
+        style = if (prominent) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyMedium,
+        color = if (!plan.isFixedAmount && current != null && current < 0f) {
+            MaterialTheme.colorScheme.error
+        } else MaterialTheme.colorScheme.onSurface,
+    )
+    if (plan.isFixedAmount) {
+        val progress by animateProgressFraction((plan.goalProgressPercent ?: 0f) / 100f)
+        Spacer(Modifier.height(Spacing.xs))
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier.fillMaxWidth().height(6.dp),
+            drawStopIndicator = {},
+        )
     }
 }
 
@@ -441,13 +542,9 @@ private fun GoalTabRow(selected: GoalTab, onSelect: (GoalTab) -> Unit) {
 private fun goalDisplayName(goal: SavingsGoalDefinition): String =
     goal.name.ifBlank { stringResource(R.string.savings_goal_default_name) }
 
-/**
- * Add/edit sheet for a goal. Percent goals keep the slider from the planner; fixed goals
- * switch to an amount field so the target is an explicit rupee figure.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SavingsGoalEditorDialog(
+private fun SavingsGoalForm(
     initial: SavingsGoalDefinition,
     isNew: Boolean,
     canDelete: Boolean,
@@ -456,197 +553,148 @@ private fun SavingsGoalEditorDialog(
     onSave: (SavingsGoalDefinition) -> Unit,
     onDelete: () -> Unit,
 ) {
-    var name by remember(initial.id) { mutableStateOf(initial.name) }
-    var kind by remember(initial.id) { mutableStateOf(initial.kind) }
-    var percent by remember(initial.id) { mutableFloatStateOf(initial.targetPercent.toFloat()) }
-    var amountText by remember(initial.id) {
+    var name by rememberSaveable(initial.id) { mutableStateOf(initial.name) }
+    var kind by rememberSaveable(initial.id) { mutableStateOf(initial.kind) }
+    var percent by rememberSaveable(initial.id) { mutableFloatStateOf(initial.targetPercent.toFloat()) }
+    var amountText by rememberSaveable(initial.id) {
         mutableStateOf(
             initial.normalizedAmount.takeIf { it.signum() > 0 }?.toPlainString().orEmpty(),
         )
     }
-    var endMonth by remember(initial.id) { mutableStateOf(initial.endMonth) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
+    var endMonthKey by rememberSaveable(initial.id) { mutableStateOf(initial.endMonth.toString()) }
+    val endMonth = YearMonth.parse(endMonthKey)
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
     val amount = amountText.trim().toBigDecimalOrNull()
     val isValid = kind == SavingsGoalKind.PERCENT ||
         (amount != null && amount.signum() > 0)
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                stringResource(
-                    if (isNew) R.string.savings_goal_new_title else R.string.savings_goal_edit_title,
+    SavingsForm(
+        title = stringResource(if (isNew) R.string.savings_goal_new_title else R.string.savings_goal_edit_title),
+        saveLabel = stringResource(R.string.savings_goal_save),
+        canSave = isValid,
+        onBack = onDismiss,
+        onSave = {
+            onSave(
+                initial.copy(
+                    name = name.trim(),
+                    kind = kind,
+                    targetPercent = percent.roundToInt().coerceIn(0, 100),
+                    targetAmount = amount ?: BigDecimal.ZERO,
+                    endMonth = endMonth,
                 ),
             )
         },
-        text = {
-            Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-                verticalArrangement = Arrangement.spacedBy(Spacing.sm),
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(40) },
-                    label = { Text(stringResource(R.string.savings_goal_name_label)) },
-                    placeholder = {
-                        Text(stringResource(R.string.savings_goal_name_placeholder))
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+    ) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it.take(40) },
+            label = { Text(stringResource(R.string.savings_goal_name_label)) },
+            placeholder = {
+                Text(stringResource(R.string.savings_goal_name_placeholder))
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    GoalChip(
-                        label = stringResource(R.string.savings_goal_kind_percent),
-                        selected = kind == SavingsGoalKind.PERCENT,
-                        onClick = { kind = SavingsGoalKind.PERCENT },
-                    )
-                    GoalChip(
-                        label = stringResource(R.string.savings_goal_kind_fixed),
-                        selected = kind == SavingsGoalKind.FIXED,
-                        onClick = { kind = SavingsGoalKind.FIXED },
-                    )
-                }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            GoalChip(
+                label = stringResource(R.string.savings_goal_kind_percent),
+                selected = kind == SavingsGoalKind.PERCENT,
+                onClick = { kind = SavingsGoalKind.PERCENT },
+            )
+            GoalChip(
+                label = stringResource(R.string.savings_goal_kind_fixed),
+                selected = kind == SavingsGoalKind.FIXED,
+                onClick = { kind = SavingsGoalKind.FIXED },
+            )
+        }
 
-                if (kind == SavingsGoalKind.PERCENT) {
-                    Slider(
-                        value = percent,
-                        onValueChange = { percent = (it / 5f).roundToInt() * 5f },
-                        valueRange = 0f..100f,
-                        steps = 19,
-                    )
-                    Text(
-                        text = stringResource(
-                            R.string.savings_goal_target_label,
-                            percent.roundToInt(),
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = amountText,
-                        onValueChange = { amountText = it.filter { char -> char.isDigit() } },
-                        label = { Text(stringResource(R.string.savings_goal_amount_label)) },
-                        placeholder = {
-                            Text(stringResource(R.string.savings_goal_amount_placeholder))
-                        },
-                        prefix = { Text(currencySymbol(currency)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        isError = amountText.isNotBlank() && !isValid,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (amountText.isNotBlank() && !isValid) {
-                        Text(
-                            text = stringResource(R.string.savings_goal_amount_invalid),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-
-                Text(
-                    text = stringResource(
-                        R.string.savings_goal_planner_deadline,
-                        formatGoalMonth(endMonth),
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    GoalChip(
-                        label = stringResource(R.string.savings_goal_preset_this_year),
-                        selected = endMonth == defaultSavingsGoalEndMonth(),
-                        onClick = { endMonth = defaultSavingsGoalEndMonth() },
-                    )
-                    GoalChip(
-                        label = stringResource(R.string.savings_goal_preset_next_year),
-                        selected = endMonth == defaultSavingsGoalEndMonth().plusYears(1),
-                        onClick = { endMonth = defaultSavingsGoalEndMonth().plusYears(1) },
-                    )
-                    GoalChip(
-                        label = stringResource(R.string.savings_goal_preset_custom),
-                        selected = !isPresetGoalMonth(endMonth),
-                        onClick = { showDatePicker = true },
-                    )
-                }
-
-                if (canDelete) {
-                    TextButton(onClick = { confirmDelete = true }) {
-                        Text(
-                            text = stringResource(R.string.savings_goal_delete),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = isValid,
-                onClick = {
-                    onSave(
-                        initial.copy(
-                            name = name.trim(),
-                            kind = kind,
-                            targetPercent = percent.roundToInt().coerceIn(0, 100),
-                            targetAmount = amount ?: BigDecimal.ZERO,
-                            endMonth = endMonth,
-                        ),
-                    )
+        if (kind == SavingsGoalKind.PERCENT) {
+            Slider(
+                value = percent,
+                onValueChange = { percent = (it / 5f).roundToInt() * 5f },
+                valueRange = 0f..100f,
+                steps = 19,
+            )
+            Text(
+                text = stringResource(
+                    R.string.savings_goal_target_label,
+                    percent.roundToInt(),
+                ),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        } else {
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { amountText = it.filter { char -> char.isDigit() } },
+                label = { Text(stringResource(R.string.savings_goal_amount_label)) },
+                placeholder = {
+                    Text(stringResource(R.string.savings_goal_amount_placeholder))
                 },
-            ) {
-                Text(stringResource(R.string.savings_goal_save))
+                prefix = { Text(currencySymbol(currency)) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                isError = amountText.isNotBlank() && !isValid,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (amountText.isNotBlank() && !isValid) {
+                Text(
+                    text = stringResource(R.string.savings_goal_amount_invalid),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.common_cancel))
+        }
+
+        Text(
+            text = stringResource(
+                R.string.savings_goal_planner_deadline,
+                formatGoalMonth(endMonth),
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            GoalChip(
+                label = stringResource(R.string.savings_goal_preset_this_year),
+                selected = endMonth == defaultSavingsGoalEndMonth(),
+                onClick = { endMonthKey = defaultSavingsGoalEndMonth().toString() },
+            )
+            GoalChip(
+                label = stringResource(R.string.savings_goal_preset_next_year),
+                selected = endMonth == defaultSavingsGoalEndMonth().plusYears(1),
+                onClick = { endMonthKey = defaultSavingsGoalEndMonth().plusYears(1).toString() },
+            )
+            GoalChip(
+                label = stringResource(R.string.savings_goal_preset_custom),
+                selected = !isPresetGoalMonth(endMonth),
+                onClick = { showDatePicker = true },
+            )
+        }
+
+        if (canDelete) {
+            TextButton(onClick = onDelete) {
+                Text(
+                    text = stringResource(R.string.savings_goal_delete),
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
-        },
-    )
+        }
+    }
 
     if (showDatePicker) {
         GoalEndMonthPicker(
             initial = endMonth,
             onDismiss = { showDatePicker = false },
             onConfirm = { picked ->
-                endMonth = picked
+                endMonthKey = picked.toString()
                 showDatePicker = false
             },
         )
     }
 
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(stringResource(R.string.savings_goal_delete_title)) },
-            text = { Text(stringResource(R.string.savings_goal_delete_text)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmDelete = false
-                        onDelete()
-                    },
-                ) {
-                    Text(
-                        text = stringResource(R.string.savings_goal_delete),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
-        )
-    }
 }
 
 /** Currency glyph for the amount field prefix; falls back to the ISO code. */
@@ -695,217 +743,26 @@ private fun SavingsGoalPlannerCard(
     currency: String,
     contributions: List<SavingsContribution>,
     onRemoveContribution: (Long) -> Unit,
-    onPercentChange: (Int) -> Unit,
-    onEndMonthChange: (YearMonth) -> Unit,
     onRollover: () -> Unit,
-    onEditGoal: () -> Unit,
     onAddContribution: (BigDecimal) -> Unit,
     showDetails: Boolean,
     onShowDetails: () -> Unit,
 ) {
-    var sliderValue by remember { mutableFloatStateOf(plan.targetPercent.toFloat()) }
-    LaunchedEffect(plan.targetPercent) { sliderValue = plan.targetPercent.toFloat() }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showContributionDialog by remember { mutableStateOf(false) }
+    var showContributionDialog by rememberSaveable { mutableStateOf(false) }
 
     SpendlyCardV2(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = if (plan.isFixedAmount) {
-                    stringResource(
-                        R.string.savings_goal_planner_title_fixed,
-                        CurrencyFormatter.formatCurrencyWhole(plan.targetAmount, currency),
-                    )
-                } else {
-                    stringResource(R.string.savings_goal_planner_title, plan.targetPercent)
-                },
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onEditGoal) {
-                Text(stringResource(R.string.savings_goal_edit_action))
-            }
-        }
         Text(
-            text = stringResource(
-                R.string.savings_goal_planner_deadline,
-                formatGoalMonth(plan.periodEnd),
-            ),
-            style = MaterialTheme.typography.bodySmall,
+            goalDeadlineLabel(plan.endMonth),
+            style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-
-        Spacer(modifier = Modifier.height(Spacing.sm))
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            GoalChip(
-                label = stringResource(R.string.savings_goal_preset_this_year),
-                selected = plan.endMonth == defaultSavingsGoalEndMonth(),
-                onClick = { onEndMonthChange(defaultSavingsGoalEndMonth()) },
-            )
-            GoalChip(
-                label = stringResource(R.string.savings_goal_preset_next_year),
-                selected = plan.endMonth == defaultSavingsGoalEndMonth().plusYears(1),
-                onClick = { onEndMonthChange(defaultSavingsGoalEndMonth().plusYears(1)) },
-            )
-            GoalChip(
-                label = stringResource(R.string.savings_goal_preset_custom),
-                selected = !isPresetGoalMonth(plan.endMonth),
-                onClick = { showDatePicker = true },
-            )
-        }
-
-        if (!plan.isFixedAmount) {
-            Spacer(modifier = Modifier.height(Spacing.md))
-            Slider(
-                value = sliderValue,
-                onValueChange = { value ->
-                    val rounded = (value / 5f).roundToInt() * 5
-                    sliderValue = rounded.toFloat()
-                    if (rounded != plan.targetPercent) onPercentChange(rounded)
-                },
-                valueRange = 0f..100f,
-                steps = 19,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.savings_goal_zero_percent),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = stringResource(R.string.savings_goal_target_label, plan.targetPercent),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = stringResource(R.string.savings_goal_full_percent),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        Spacer(Modifier.height(Spacing.xs))
+        GoalProgress(plan, currency, prominent = true)
+        if (plan.isFixedAmount) {
+            Spacer(Modifier.height(Spacing.sm))
+            FilledTonalButton(onClick = { showContributionDialog = true }) {
+                Text(stringResource(R.string.savings_goal_add_contribution))
             }
-        }
-
-        Spacer(modifier = Modifier.height(Spacing.md))
-        // The bar measures progress toward the target amount, not the income savings rate
-        // shown above it. Fall back to the rate only when no target amount exists.
-        val progressPercent = plan.goalProgressPercent ?: plan.currentPercent
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-        ) {
-            Text(
-                text = if (plan.isFixedAmount) {
-                    stringResource(
-                        R.string.savings_goal_saved_amount_so_far,
-                        CurrencyFormatter.formatCurrencyWhole(plan.actualSaved, currency),
-                        CurrencyFormatter.formatCurrencyWhole(plan.targetAmount, currency),
-                    )
-                } else {
-                    when {
-                        plan.currentPercent == null ->
-                            stringResource(R.string.savings_goal_no_income_period)
-                        plan.currentPercent < 0f -> stringResource(
-                            R.string.savings_goal_overspent_so_far,
-                            abs(plan.currentPercent.roundToInt()),
-                        )
-                        else -> stringResource(
-                            R.string.savings_goal_savings_rate,
-                            plan.currentPercent.roundToInt(),
-                        )
-                    }
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            if (plan.isFixedAmount) {
-                FilledTonalButton(
-                    onClick = { showContributionDialog = true },
-                    contentPadding = PaddingValues(
-                        horizontal = Spacing.md,
-                        vertical = Spacing.xs,
-                    ),
-                ) {
-                    Text(
-                        text = stringResource(R.string.savings_goal_add_contribution),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-        }
-        val progressDescription = if (plan.isFixedAmount) {
-            stringResource(
-                R.string.savings_goal_progress_cd_fixed,
-                (progressPercent ?: 0f).coerceIn(0f, 100f).roundToInt(),
-                CurrencyFormatter.formatCurrencyWhole(plan.targetAmount, currency),
-            )
-        } else {
-            stringResource(
-                R.string.savings_goal_progress_cd,
-                (progressPercent ?: 0f).coerceIn(0f, 100f).roundToInt(),
-            )
-        }
-        Spacer(modifier = Modifier.height(Spacing.sm))
-        LinearProgressIndicator(
-            progress = { (progressPercent ?: 0f).coerceIn(0f, 100f) / 100f },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(CircleShape)
-                .semantics {
-                    contentDescription = progressDescription
-                },
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-            // The end-cap dot reads as a draggable handle; this is a read-only bar.
-            drawStopIndicator = {},
-        )
-        Spacer(modifier = Modifier.height(Spacing.xs))
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = if (plan.requiredTotalSavings.signum() > 0) {
-                    stringResource(
-                        R.string.savings_goal_progress_of_target,
-                        (progressPercent ?: 0f).coerceIn(0f, 100f).roundToInt(),
-                        CurrencyFormatter.formatCurrencyWhole(plan.requiredTotalSavings, currency),
-                    )
-                } else if (plan.isFixedAmount) {
-                    stringResource(
-                        R.string.savings_goal_target_amount_short,
-                        CurrencyFormatter.formatCurrencyWhole(plan.targetAmount, currency),
-                    )
-                } else {
-                    stringResource(R.string.savings_goal_target_short, plan.targetPercent)
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = if (plan.remainingMonths > 0) {
-                    pluralStringResource(
-                        R.plurals.savings_months_left,
-                        plan.remainingMonths,
-                        plan.remainingMonths,
-                    )
-                } else {
-                    stringResource(R.string.savings_goal_deadline_passed)
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
 
         if (Constants.Features.SAVINGS_GOAL_ENHANCEMENTS_ENABLED &&
@@ -970,84 +827,34 @@ private fun SavingsGoalPlannerCard(
                 R.string.savings_goal_status_cut,
                 CurrencyFormatter.formatCurrencyWhole(plan.cutPerMonth, currency),
             )
-            else -> stringResource(
-                R.string.savings_goal_status_on_track,
-                CurrencyFormatter.formatCurrencyWhole(plan.monthlySavingsNeeded, currency),
-            )
+            else -> stringResource(R.string.savings_goal_status_on_track)
         }
-        Text(
-            text = status,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = when {
-                !plan.hasIncome -> MaterialTheme.colorScheme.onSurfaceVariant
-                plan.isGoalDatePassed -> MaterialTheme.colorScheme.error
-                plan.shortfallPerMonth.signum() > 0 -> MaterialTheme.colorScheme.error
-                plan.cutPerMonth.signum() > 0 -> MaterialTheme.colorScheme.tertiary
-                else -> MaterialTheme.colorScheme.primary
-            },
-        )
-
-        val timeToGoal = computeTimeToGoal(plan)
-        val timeToGoalText = when {
-            timeToGoal.isComplete -> stringResource(R.string.savings_time_to_goal_complete)
-            timeToGoal.isUnreachable -> stringResource(R.string.savings_time_to_goal_unreachable)
-            timeToGoal.targetMonth == null -> null
-            timeToGoal.targetMonth.isAfter(plan.endMonth) ->
-                if (plan.isFixedAmount) {
-                    stringResource(
-                        R.string.savings_time_to_goal_fixed,
-                        formatGoalMonth(timeToGoal.targetMonth),
-                        CurrencyFormatter.formatCurrencyWhole(plan.monthlySavingsNeeded, currency),
-                    )
-                } else {
-                    stringResource(
-                        R.string.savings_time_to_goal,
-                        formatGoalMonth(timeToGoal.targetMonth),
-                    )
-                }
-            timeToGoal.targetMonth == plan.endMonth -> stringResource(
-                R.string.savings_time_to_goal_on_schedule,
-                formatGoalMonth(plan.endMonth),
-            )
-            else ->
-                if (plan.isFixedAmount) {
-                    stringResource(
-                        R.string.savings_time_to_goal_fixed_ahead,
-                        formatGoalMonth(timeToGoal.targetMonth),
-                        CurrencyFormatter.formatCurrencyWhole(plan.monthlySavingsNeeded, currency),
-                    )
-                } else {
-                    stringResource(
-                        R.string.savings_time_to_goal_ahead,
-                        formatGoalMonth(timeToGoal.targetMonth),
-                    )
-                }
+        val statusColor = when {
+            !plan.hasIncome -> MaterialTheme.colorScheme.onSurfaceVariant
+            plan.isGoalDatePassed -> MaterialTheme.colorScheme.error
+            plan.shortfallPerMonth.signum() > 0 -> MaterialTheme.colorScheme.error
+            plan.cutPerMonth.signum() > 0 -> MaterialTheme.colorScheme.tertiary
+            else -> MaterialTheme.colorScheme.primary
         }
-        timeToGoalText?.let {
-            Spacer(modifier = Modifier.height(Spacing.xs))
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = statusColor.copy(alpha = 0.1f),
+        ) {
             Text(
-                text = it,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = status,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = statusColor,
+                modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
             )
         }
 
-        computeSafeToSpend(plan)?.let { safe ->
-            Spacer(modifier = Modifier.height(Spacing.xs))
-            Text(
-                text = stringResource(
-                    R.string.savings_safe_to_spend,
-                    CurrencyFormatter.formatCurrencyWhole(safe.perDay, currency),
-                    safe.daysRemaining,
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.secondary,
-            )
+        if (!showDetails) {
+            SavingsGoalPace(plan, currency)
         }
 
         if (plan.isGoalDatePassed || showDetails) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
             ) {
@@ -1064,35 +871,6 @@ private fun SavingsGoalPlannerCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(Spacing.sm))
-        Text(
-            text = stringResource(
-                R.string.savings_goal_planning_period,
-                formatGoalMonth(plan.periodStart),
-                formatGoalMonth(plan.periodEnd),
-            ),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (plan.isFixedAmount || plan.hasIncome) {
-            Spacer(modifier = Modifier.height(Spacing.xs))
-            Text(
-                text = incomeBasisText(plan, currency),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-
-    if (showDatePicker) {
-        GoalEndMonthPicker(
-            initial = plan.endMonth,
-            onDismiss = { showDatePicker = false },
-            onConfirm = { month ->
-                showDatePicker = false
-                onEndMonthChange(month)
-            },
-        )
     }
 
     if (showContributionDialog) {
@@ -1109,6 +887,7 @@ private fun SavingsGoalPlannerCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SavingsContributionDialog(
     currency: String,
@@ -1117,91 +896,91 @@ private fun SavingsContributionDialog(
     onAdd: (BigDecimal) -> Unit,
     onRemove: (Long) -> Unit,
 ) {
-    var amountText by remember { mutableStateOf("") }
+    var amountText by rememberSaveable { mutableStateOf("") }
     val amount = amountText.trim().toBigDecimalOrNull()
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.savings_goal_contribution_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            Text(
+                stringResource(R.string.savings_goal_contribution_title),
+                style = MaterialTheme.typography.titleLarge,
+            )
+            Text(
+                text = stringResource(R.string.savings_goal_contribution_text),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { amountText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                label = { Text(stringResource(R.string.savings_goal_contribution_amount_label)) },
+                prefix = { Text(currencySymbol(currency)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                isError = amountText.isNotBlank() && (amount == null || amount.signum() <= 0),
+            )
+            if (amountText.isNotBlank() && (amount == null || amount.signum() <= 0)) {
                 Text(
-                    text = stringResource(R.string.savings_goal_contribution_text),
-                    style = MaterialTheme.typography.bodySmall,
+                    text = stringResource(R.string.savings_goal_contribution_invalid),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (contributions.isNotEmpty()) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(top = Spacing.sm),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                )
+                Text(
+                    text = stringResource(R.string.savings_goal_contribution_history),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                    label = { Text(stringResource(R.string.savings_goal_contribution_amount_label)) },
-                    prefix = { Text(currencySymbol(currency)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    isError = amountText.isNotBlank() && (amount == null || amount.signum() <= 0),
-                )
-                if (amountText.isNotBlank() && (amount == null || amount.signum() <= 0)) {
-                    Text(
-                        text = stringResource(R.string.savings_goal_contribution_invalid),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                if (contributions.isNotEmpty()) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(top = Spacing.sm),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                    )
-                    Text(
-                        text = stringResource(R.string.savings_goal_contribution_history),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    contributions.takeLast(3).reversed().forEach { entry ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
+                contributions.takeLast(3).reversed().forEach { entry ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = formatContributionDate(entry.atMillis),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = CurrencyFormatter.formatCurrencyWhole(
+                                entry.amount,
+                                currency,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        TextButton(
+                            onClick = { onRemove(entry.atMillis) },
+                            contentPadding = PaddingValues(horizontal = Spacing.sm),
                         ) {
                             Text(
-                                text = formatContributionDate(entry.atMillis),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = CurrencyFormatter.formatCurrencyWhole(
-                                    entry.amount,
-                                    currency,
+                                text = stringResource(
+                                    R.string.savings_goal_contribution_remove,
                                 ),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
                             )
-                            TextButton(
-                                onClick = { onRemove(entry.atMillis) },
-                                contentPadding = PaddingValues(horizontal = Spacing.sm),
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        R.string.savings_goal_contribution_remove,
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = amount != null && amount.signum() > 0,
+            Button(
                 onClick = { amount?.let(onAdd) },
+                enabled = amount != null && amount.signum() > 0,
+                modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(R.string.savings_goal_contribution_add)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
-        },
-    )
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1301,50 +1080,52 @@ private fun SavingsReminderCard(
         }
 
         if (enabled) {
-            Spacer(modifier = Modifier.height(Spacing.md))
-            Text(
-                text = stringResource(R.string.savings_reminder_day_label),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(Spacing.sm))
-            ReminderDayPicker(
-                selected = selectedDays,
-                locale = locale,
-                onToggle = { onDayToggle(it.value) },
-            )
-
-            Spacer(modifier = Modifier.height(Spacing.sm))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Column {
+                Spacer(modifier = Modifier.height(Spacing.md))
                 Text(
-                    text = stringResource(R.string.savings_reminder_time_label),
+                    text = stringResource(R.string.savings_reminder_day_label),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = timeText,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
+                Spacer(modifier = Modifier.height(Spacing.sm))
+                ReminderDayPicker(
+                    selected = selectedDays,
+                    locale = locale,
+                    onToggle = { onDayToggle(it.value) },
+                )
+
+                Spacer(modifier = Modifier.height(Spacing.sm))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.savings_reminder_time_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = timeText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                val reminderTimeDescription = stringResource(
+                    R.string.savings_reminder_time_cd,
+                    timeText,
+                )
+                Slider(
+                    value = hour.toFloat(),
+                    onValueChange = { onHourChange(it.roundToInt()) },
+                    valueRange = 0f..23f,
+                    steps = 22,
+                    modifier = Modifier.semantics {
+                        contentDescription = reminderTimeDescription
+                    },
                 )
             }
-            val reminderTimeDescription = stringResource(
-                R.string.savings_reminder_time_cd,
-                timeText,
-            )
-            Slider(
-                value = hour.toFloat(),
-                onValueChange = { onHourChange(it.roundToInt()) },
-                valueRange = 0f..23f,
-                steps = 22,
-                modifier = Modifier.semantics {
-                    contentDescription = reminderTimeDescription
-                },
-            )
         }
     }
 }
@@ -1355,7 +1136,7 @@ private fun ReminderDayPicker(
     locale: Locale,
     onToggle: (DayOfWeek) -> Unit,
 ) {
-    Row(
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
     ) {
@@ -1374,16 +1155,16 @@ private fun ReminderDayPicker(
                     BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 },
                 modifier = Modifier
-                    .weight(1f)
+                    .heightIn(min = 48.dp)
                     .semantics { this.selected = isSelected },
             ) {
                 Text(
-                    text = day.getDisplayName(JavaTextStyle.SHORT, locale),
+                    text = day.getDisplayName(JavaTextStyle.FULL, locale),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
-                    modifier = Modifier.padding(vertical = Spacing.sm),
+                    modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.md),
                 )
             }
         }
@@ -2104,6 +1885,192 @@ private fun forecastDescription(forecast: SavingsGoalForecast): String {
     }
 }
 
+@Composable
+private fun SavingsSpendMoreCard(plan: SavingsGoalPlan, currency: String) {
+    var amountText by rememberSaveable { mutableStateOf("") }
+    var repeatMonthly by rememberSaveable { mutableStateOf(true) }
+    var showCalculation by rememberSaveable { mutableStateOf(false) }
+    val input = amountText.trim()
+    val amount = input.toBigDecimalOrNull()
+    val invalidAmount = input.isNotEmpty() &&
+        (amount == null || input.any { !it.isDigit() && it != '.' })
+    val unavailableMessage = when {
+        plan.isGoalDatePassed -> R.string.savings_goal_status_passed
+        !plan.isFixedAmount && !plan.hasIncome -> R.string.savings_goal_status_no_income
+        else -> null
+    }
+
+    SpendlyCardV2(modifier = Modifier.fillMaxWidth()) {
+        if (unavailableMessage != null) {
+            Text(stringResource(unavailableMessage))
+        } else {
+            Text(
+                stringResource(R.string.savings_spend_more_description),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = !repeatMonthly,
+                    onClick = { repeatMonthly = false },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                ) {
+                    Text(stringResource(R.string.savings_spend_more_one_time))
+                }
+                SegmentedButton(
+                    selected = repeatMonthly,
+                    onClick = { repeatMonthly = true },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                ) {
+                    Text(stringResource(R.string.savings_spend_more_monthly))
+                }
+            }
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { amountText = it },
+                modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.sm),
+                label = {
+                    Text(
+                        stringResource(
+                            if (repeatMonthly) R.string.savings_spend_more_amount
+                            else R.string.savings_spend_more_one_time_amount,
+                        ),
+                    )
+                },
+                prefix = { Text(currencySymbol(currency)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                isError = invalidAmount,
+                supportingText = if (invalidAmount) {
+                    { Text(stringResource(R.string.savings_spend_more_invalid)) }
+                } else {
+                    null
+                },
+            )
+            if (!invalidAmount) {
+                val extraSpend = amount ?: BigDecimal.ZERO
+                val projected = plan.savedAtDeadlineWithExtraSpend(
+                    extraSpend,
+                    repeatMonthly = repeatMonthly,
+                )
+                val shortfall = (plan.requiredTotalSavings - projected).coerceAtLeast(BigDecimal.ZERO)
+                Text(
+                    stringResource(
+                        R.string.savings_spend_more_projected,
+                        CurrencyFormatter.formatCurrency(projected, currency),
+                        formatGoalMonth(plan.endMonth),
+                    ),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                val plannedPercent = plan.deadlineSavingsPercent(plan.actualSaved + plan.remainingToSave)
+                val projectedPercent = plan.deadlineSavingsPercent(projected)
+                if (plannedPercent != null && projectedPercent != null) {
+                    Text(
+                        stringResource(
+                            if (plan.isFixedAmount) R.string.savings_spend_more_funded_percent
+                            else R.string.savings_spend_more_savings_rate,
+                            plannedPercent,
+                            projectedPercent,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                Text(
+                    if (shortfall.signum() > 0) {
+                        stringResource(
+                            R.string.savings_spend_more_shortfall,
+                            CurrencyFormatter.formatCurrency(shortfall, currency),
+                        )
+                    } else {
+                        stringResource(R.string.savings_spend_more_target_met)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                TextButton(onClick = { showCalculation = !showCalculation }) {
+                    Text(
+                        stringResource(
+                            if (showCalculation) R.string.savings_spend_more_hide_calculation
+                            else R.string.savings_goal_how_calculated,
+                        ),
+                    )
+                }
+                if (showCalculation) {
+                    SavingsSpendMoreCalculation(plan, extraSpend, repeatMonthly, projected, currency)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavingsSpendMoreCalculation(
+    plan: SavingsGoalPlan,
+    extraSpend: BigDecimal,
+    repeatMonthly: Boolean,
+    projected: BigDecimal,
+    currency: String,
+) {
+    fun money(amount: BigDecimal) = CurrencyFormatter.formatCurrency(amount, currency)
+
+    val totalExtraSpend = plan.extraSpendThroughDeadline(extraSpend, repeatMonthly)
+    val reduction = totalExtraSpend.coerceAtMost(plan.remainingToSave)
+    val shortfall = plan.requiredTotalSavings - projected
+    val projectedPercent = plan.deadlineSavingsPercent(projected)
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        Text(
+            if (repeatMonthly) {
+                stringResource(
+                    R.string.savings_spend_more_math_monthly,
+                    money(extraSpend),
+                    plan.remainingMonths,
+                    money(totalExtraSpend),
+                )
+            } else {
+                stringResource(R.string.savings_spend_more_math_one_time, money(totalExtraSpend))
+            },
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (reduction < totalExtraSpend) {
+            Text(
+                stringResource(R.string.savings_spend_more_math_limit, money(reduction)),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Text(
+            stringResource(
+                R.string.savings_spend_more_math_projected,
+                money(plan.actualSaved),
+                money(plan.remainingToSave),
+                money(reduction),
+                money(projected),
+            ),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (shortfall.signum() > 0) {
+            Text(
+                stringResource(
+                    R.string.savings_spend_more_math_shortfall,
+                    money(plan.requiredTotalSavings),
+                    money(projected),
+                    money(shortfall),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        if (projectedPercent != null) {
+            Text(
+                stringResource(
+                    if (plan.isFixedAmount) R.string.savings_spend_more_math_funding
+                    else R.string.savings_spend_more_math_rate,
+                    money(projected),
+                    money(plan.deadlineSavingsPercentBasis),
+                    projectedPercent,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
 /** Lets the user try a higher monthly saving and see the new completion month. */
 @Composable
 private fun SavingsWhatIfCard(
@@ -2478,6 +2445,8 @@ private fun SavingsGoalDetailsSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            SavingsGoalPace(plan, currency)
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
             GoalDetailRow(
@@ -2566,6 +2535,67 @@ private fun SavingsGoalDetailsSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+@Composable
+private fun SavingsGoalPace(plan: SavingsGoalPlan, currency: String) {
+    val timeToGoal = computeTimeToGoal(plan)
+    val timeToGoalText = when {
+        timeToGoal.isComplete -> stringResource(R.string.savings_time_to_goal_complete)
+        timeToGoal.isUnreachable -> stringResource(R.string.savings_time_to_goal_unreachable)
+        timeToGoal.targetMonth == null -> null
+        timeToGoal.targetMonth.isAfter(plan.endMonth) ->
+            if (plan.isFixedAmount) {
+                stringResource(
+                    R.string.savings_time_to_goal_fixed,
+                    formatGoalMonth(timeToGoal.targetMonth),
+                    CurrencyFormatter.formatCurrencyWhole(plan.monthlySavingsNeeded, currency),
+                )
+            } else {
+                stringResource(
+                    R.string.savings_time_to_goal,
+                    formatGoalMonth(timeToGoal.targetMonth),
+                )
+            }
+        timeToGoal.targetMonth == plan.endMonth -> stringResource(
+            R.string.savings_time_to_goal_on_schedule,
+            formatGoalMonth(plan.endMonth),
+        )
+        else ->
+            if (plan.isFixedAmount) {
+                stringResource(
+                    R.string.savings_time_to_goal_fixed_ahead,
+                    formatGoalMonth(timeToGoal.targetMonth),
+                    CurrencyFormatter.formatCurrencyWhole(plan.monthlySavingsNeeded, currency),
+                )
+            } else {
+                stringResource(
+                    R.string.savings_time_to_goal_ahead,
+                    formatGoalMonth(timeToGoal.targetMonth),
+                )
+            }
+    }
+    timeToGoalText?.let {
+        Spacer(modifier = Modifier.height(Spacing.xs))
+        Text(
+            text = it,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    computeSafeToSpend(plan)?.let { safe ->
+        Spacer(modifier = Modifier.height(Spacing.xs))
+        Text(
+            text = stringResource(
+                R.string.savings_safe_to_spend,
+                CurrencyFormatter.formatCurrencyWhole(safe.perDay, currency),
+                safe.daysRemaining,
+            ),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.secondary,
+        )
     }
 }
 

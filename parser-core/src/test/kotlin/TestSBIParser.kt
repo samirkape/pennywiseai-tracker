@@ -21,6 +21,22 @@ class SBIBankParserTest {
 
         val testCases = listOf(
             ParserTestCase(
+                name = "Debit mentioning customer care still parses",
+                message = "Rs.500 debited from A/c X0000 on 13Sep25. Avl Bal Rs.1000. If not done by you, contact customer care.",
+                sender = "VM-SBIINB-S",
+                expected = ExpectedTransaction(
+                    amount = BigDecimal("500"),
+                    currency = "INR",
+                    type = TransactionType.EXPENSE
+                )
+            ),
+            ParserTestCase(
+                name = "Staff retention alert - Should Not Parse",
+                message = "Rs 40,62,970.00 has been credited in CA no. XXXXX000000 of SAMPLE TRADERS. Please Contact customer to explore possibility of retention of funds in CA-SBI",
+                sender = "VM-CBSSBI-S",
+                shouldParse = false
+            ),
+            ParserTestCase(
                 name = "Debit card transaction",
                 message = "Dear Customer, transaction number 1234 for Rs.383.00 by SBI Debit Card 0000 done at merchant on 13Sep25 at 21:38:26. Your updated available balance is Rs.999999999. If not done by you, forward this SMS to 7400165218/ call 1800111109/9449112211 to block card. GOI helpline for cyber fraud 1930.",
                 sender = "ATMSBI",
@@ -101,6 +117,37 @@ class SBIBankParserTest {
                     type = TransactionType.TRANSFER,
                     transferKind = com.spendly.parser.core.TransferKinds.CC_BILL_PAYMENT,
                     accountLast4 = "5667"
+                )
+            ),
+            ParserTestCase(
+                name = "SBI Card Bill Pay Alert reminder is not a transaction (#1255)",
+                message = "SBI Card Bill Pay Alert! Dear Cardholder, you have a new Jio Postpaid Fetch and Pay bill with account no. XXXXXXXXXX for Rs. 1234.56 due by 20-Nov-2026. Click here to pay now: https://ila.sbicard.com/d/ebp - SBI Card",
+                sender = "JD-SBICRD-S",
+                shouldParse = false
+            ),
+            ParserTestCase(
+                name = "Bill Pay Alert wording alone is not a transaction",
+                message = "SBI Card Bill Pay Alert! Dear Cardholder, you have a new Jio Postpaid bill with account no. XXXXXXXXXX for Rs. 850.00 due by 22-Nov-2026. Click here to pay now. - SBI Card",
+                sender = "JD-SBICRD-S",
+                shouldParse = false
+            ),
+            ParserTestCase(
+                name = "Fetch and Pay bill wording alone is not a transaction",
+                message = "Dear Cardholder, you have a new Jio Postpaid Fetch and Pay bill for Rs. 640.00 due by 25-Nov-2026. - SBI Card",
+                sender = "JD-SBICRD-S",
+                shouldParse = false
+            ),
+            ParserTestCase(
+                name = "SBI Card spend from JD-SBICRD-S still parses",
+                message = "Rs.499.00 spent on your SBI Credit Card ending with 1234 at JIOPOSTPAID on 15/11/26. Trxn. not done by you? Report at https://sbicard.com/Dispute",
+                sender = "JD-SBICRD-S",
+                expected = ExpectedTransaction(
+                    amount = BigDecimal("499.00"),
+                    currency = "INR",
+                    type = TransactionType.CREDIT,
+                    merchant = "JIOPOSTPAID",
+                    accountLast4 = "1234",
+                    isFromCard = true
                 )
             )
         )

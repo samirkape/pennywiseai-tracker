@@ -1,6 +1,7 @@
 package com.spendly.tracker.presentation.loans
 
 import androidx.compose.animation.AnimatedVisibility
+import com.spendly.tracker.ui.effects.animateProgressFraction
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -171,7 +172,7 @@ fun LoansScreen(
                     )
                 }
                 items(uiState.activeLoans, key = { it.id }) { loan ->
-                    LoanListItem(loan = loan, onClick = { onNavigateToLoanDetail(loan.id) })
+                    LoanListItem(loan, Modifier.animateItem()) { onNavigateToLoanDetail(loan.id) }
                 }
             }
 
@@ -191,7 +192,7 @@ fun LoansScreen(
                 }
                 if (uiState.showSettledLoans) {
                     items(uiState.settledLoans, key = { it.id }) { loan ->
-                        LoanListItem(loan = loan, onClick = { onNavigateToLoanDetail(loan.id) })
+                        LoanListItem(loan, Modifier.animateItem()) { onNavigateToLoanDetail(loan.id) }
                     }
                 }
             }
@@ -357,6 +358,7 @@ private fun LoanSummaryCard(
 @Composable
 fun LoanListItem(
     loan: LoanEntity,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit = {}
 ) {
     val isDark = isSystemInDarkTheme()
@@ -370,9 +372,10 @@ fun LoanListItem(
         (BigDecimal.ONE - loan.remainingAmount.divide(loan.originalAmount, 2, java.math.RoundingMode.HALF_UP))
             .toFloat().coerceIn(0f, 1f)
     } else 0f
+    val animatedProgress by animateProgressFraction(progress)
 
     SpendlyCardV2(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         onClick = onClick
     ) {
         Row(
@@ -449,7 +452,7 @@ fun LoanListItem(
                 if (loan.status == LoanStatus.ACTIVE) {
                     Spacer(modifier = Modifier.height(Spacing.xs))
                     LinearProgressIndicator(
-                        progress = { progress },
+                        progress = { animatedProgress },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(4.dp)

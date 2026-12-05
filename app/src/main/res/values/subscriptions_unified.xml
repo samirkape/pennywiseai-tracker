@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_subscriptions_tile">Subscriptions</string>
+    <string name="home_subscriptions_active">active</string>
+    <string name="subscriptions_filter_all">All</string>
+    <string name="subscriptions_filter_recurring">Recurring</string>
+    <string name="subscriptions_upcoming">Upcoming</string>
+    <string name="subscriptions_bills_on">Bills %1$s</string>
+    <string name="subscriptions_bills_today">Bills today</string>
+    <string name="subscriptions_bills_tomorrow">Bills tomorrow</string>
+    <string name="subscriptions_bills_in_days">Bills in %1$d days</string>
+    <string name="subscriptions_ends_tomorrow">Ends tomorrow</string>
+    <string name="subscriptions_ends_in_days">Ends in %1$d days</string>
+    <string name="subscriptions_monthly_column">Per month</string>
+    <string name="subscriptions_approximate_amount">≈ %1$s</string>
+    <string name="subscriptions_recurring_accessible_amount">%1$s per month</string>
+    <string name="subscriptions_prepaid_accessible_amount">%1$s monthly equivalent</string>
+    <string name="subscriptions_open_details">Open subscription details</string>
+    <string name="subscriptions_breakdown_action">Breakdown</string>
+    <string name="subscriptions_cost_breakdown">Cost breakdown</string>
+    <string name="subscriptions_annual_estimate">Annualized estimate</string>
+    <string name="subscriptions_monthly_billing">Monthly recurring</string>
+    <string name="subscriptions_amount_monthly">%1$s / mo</string>
+    <string name="subscriptions_amount_currency_code">%1$s %2$s</string>
+    <string name="subscriptions_history_count">History (%1$d)</string>
+    <string name="subscriptions_empty">No subscriptions yet</string>
+    <string name="subscriptions_empty_description">Add a recurring subscription or track the coverage of an upfront payment.</string>
+    <string name="subscriptions_empty_recurring">No recurring subscriptions yet</string>
+    <string name="subscriptions_empty_recurring_description">Add a subscription or sync payment mandates from SMS.</string>
+    <string name="subscriptions_recurring_description">Track a payment that repeats monthly.</string>
+    <string name="subscriptions_prepaid_description">Track coverage from a single upfront payment.</string>
+    <string name="subscriptions_add_type">Add to subscriptions</string>
+    <string name="subscriptions_no_billing_date">No billing date</string>
+    <plurals name="subscriptions_active_count">
+        <item quantity="one">%d active</item>
+        <item quantity="other">%d active</item>
+    </plurals>
+</resources>

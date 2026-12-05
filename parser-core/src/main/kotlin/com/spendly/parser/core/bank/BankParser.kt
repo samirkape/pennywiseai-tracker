@@ -33,6 +33,30 @@ abstract class BankParser {
                 """sent|charged|used|refunded|reversed|paid|purchased)\b"""
         )
 
+        // National Stock Exchange as a whole word; plain "nse" also matches "finserv"/"expense".
+        val NSE_WORD = Regex("""\bnse\b""")
+
+        /** ACH/NACH/ECS as a word, or glued to ICICI's "Info" ("InfoACH*…"). Lowercase input. */
+        val AUTO_PAY_RAIL = Regex("""(?:\b|info)(?:n?ach|ecs)\b""")
+
+        /** A loan lender as the auto-pay payee (names are often truncated: "LICHousin"). */
+        val LOAN_PAYEE = Regex("""housin|home\s*loan|\bloans?\b|\bemi\b|financ""")
+
+        /** Words that only a loan repayment uses; they beat an investment keyword ("Edelweiss"). */
+        val LOAN_REPAYMENT = Regex("""\bloans?\b|\bemi\b""")
+
+        /** "OTP"/"OTPs" as a word, so a payee like "HOTPOINT" or "SHOTPUT" isn't dropped. */
+        private val OTP_WORD = Regex("""(?<![a-z])otps?(?![a-z])""")
+
+        /** ASBA as a whole word. */
+        private val ASBA_WORD = Regex("""\basba\b""")
+
+        /** "Convert Rs.3619 spent on your … Card … to SmartEMI": the "spent" names the past purchase. */
+        private val CONVERT_SPENT_OFFER = Regex("""\bconvert\s+(?:rs\.?|inr|₹)\s*[\d,]+(?:\.\d+)?\s+spent\b""")
+
+        /** "NEFT … for Rs. X has been credited to the beneficiary account": a delivery report. */
+        private val CREDITED_TO_BENEFICIARY = Regex("""\bcredited\s+to\s+(?:the\s+)?beneficiary\b""")
+
         // Order matters: yyyy-first patterns are tried before dd-first ones to avoid
         // misreading "2026-07-18" as day=2026. Patterns that fail range/validity
         // checks (e.g. month > 12) are skipped, so ambiguous dd/MM vs MM/dd inputs
@@ -256,7 +280,7 @@ abstract class BankParser {
         val lowerMessage = message.lowercase()
 
         // Skip OTP messages
-        if (lowerMessage.contains("otp") ||
+        if (OTP_WORD.containsMatchIn(lowerMessage) ||
             // Hyphenated "One-Time Password" (Amex SafeKey) used to slip through
             // and got booked as a card spend.
             lowerMessage.contains(Regex("""one[-\s]?time password""")) ||
@@ -292,7 +316,7 @@ abstract class BankParser {
 
         // Skip IPO/ASBA fund blocking — the money is earmarked, not debited.
         // ("Your ASBA application ... value of Rs X is blocked in your ... account")
-        if (lowerMessage.contains("asba") ||
+        if (ASBA_WORD.containsMatchIn(lowerMessage) ||
             lowerMessage.contains("is blocked in your")
         ) {
             return true
@@ -319,16 +343,25 @@ abstract class BankParser {
         // "Ignore if any amount is already paid".
         if (lowerMessage.contains("convert") &&
             (lowerMessage.contains("smartemi") || lowerMessage.contains("into emi")) &&
-            !Regex("""\b(debited|deducted|spent|charged|withdrawn)\b""").containsMatchIn(lowerMessage)
+            (!Regex("""\b(debited|deducted|spent|charged|withdrawn)\b""").containsMatchIn(lowerMessage) ||
+                CONVERT_SPENT_OFFER.containsMatchIn(lowerMessage))
         ) {
             return true
         }
 
-        // Skip auto-debit intimations ("INR X for <merchant> will be auto-debited
-        // ... by <date>"). These announce a future debit; the real debit arrives
-        // as its own SMS, so booking them doubled the spend.
+        // "NEFT … for Rs. X has been credited to the beneficiary account": delivery
+        // report for an outgoing transfer already booked from its debit SMS.
+        if (CREDITED_TO_BENEFICIARY.containsMatchIn(lowerMessage)) {
+            return true
+        }
+
+        // Skip future-debit intimations ("INR X for <merchant> will be auto-debited
+        // ... by <date>", "For the upcoming UPI AutoPay Mandate … your account will
+        // be debited with Rs.X"). These announce a future debit; the real debit
+        // arrives as its own SMS, so booking them doubled the spend.
         if (lowerMessage.contains("will be auto-debited") ||
-            lowerMessage.contains("will be auto debited")
+            lowerMessage.contains("will be auto debited") ||
+            lowerMessage.contains("will be debited")
         ) {
             return true
         }
@@ -427,6 +460,8 @@ abstract class BankParser {
         if (PayrollCreditDetector.isPayrollCreditMessage(lowerMessage)) {
             return false
         }
+        // Edelweiss and similar names are both brokers and lenders; a loan EMI is a spend.
+        if (LOAN_REPAYMENT.containsMatchIn(lowerMessage)) return false
         // Long/specific phrases — substring match is safe
         val substringKeywords = listOf(
             // Clearing corporations
@@ -435,11 +470,6 @@ abstract class BankParser {
             "nsccl",
             "nse clearing",
             "clearing corporation",
-
-            // Auto-pay indicators (excluding mandate/UMRN to avoid subscription false positives)
-            "nach",                         // National Automated Clearing House
-            "ach",                          // Automated Clearing House
-            "ecs",                          // Electronic Clearing Service
 
             // Investment platforms
             "groww",
@@ -482,12 +512,20 @@ abstract class BankParser {
             "kite",   // Zerodha's app; avoid matching "kitesurf" etc.
             "sip",    // Systematic Investment Plan; avoid matching "sipla" etc.
             "ipo",    // Initial Public Offering
-            "nse",    // National Stock Exchange; avoid matching "license"
             "bse"     // Bombay Stock Exchange; avoid matching "observe"
         )
 
+        if (NSE_WORD.containsMatchIn(lowerMessage)) return true
         if (substringKeywords.any { lowerMessage.contains(it) }) return true
-        return wordKeywords.any { Regex("""\b${Regex.escape(it)}\b""").containsMatchIn(lowerMessage) }
+        if (wordKeywords.any { Regex("""\b${Regex.escape(it)}\b""").containsMatchIn(lowerMessage) }) {
+            return true
+        }
+
+        // Auto-pay rails (excluding mandate/UMRN to avoid subscription false
+        // positives): an ACH/NACH/ECS debit is usually a SIP, but a loan EMI to a
+        // lender ("ACH*LICHousin", "NACH*BAJAJ FINANCE") is a spend, not an
+        // investment. Whole words, so "each"/"reach" don't count as ACH.
+        return AUTO_PAY_RAIL.containsMatchIn(lowerMessage) && !LOAN_PAYEE.containsMatchIn(lowerMessage)
     }
 
     /**
@@ -726,11 +764,24 @@ abstract class BankParser {
      */
     protected open fun isValidMerchantName(name: String): Boolean {
         val commonWords =
-            setOf("USING", "VIA", "THROUGH", "BY", "WITH", "FOR", "TO", "FROM", "AT", "THE")
+            setOf(
+                "USING", "VIA", "THROUGH", "BY", "WITH", "FOR", "TO", "FROM", "AT", "THE",
+                "BLOCK", "BLOCK UPI", "UPIBLOCK", "BLOCK ACT", "BLOCK CARD", "BLOCK A/C", "BLOCK ACCOUNT"
+            )
+
+        val upper = name.uppercase().trim()
+        val isBlockInstruction = upper in commonWords ||
+            upper.startsWith("BLOCK UPI") ||
+            upper.startsWith("BLOCK CARD") ||
+            upper.startsWith("BLOCK ACT") ||
+            upper.startsWith("BLOCK A/C") ||
+            upper.startsWith("BLOCK ACCOUNT") ||
+            upper.startsWith("TO BLOCK") ||
+            upper.startsWith("UPIBLOCK")
 
         return name.length >= Constants.Parsing.MIN_MERCHANT_NAME_LENGTH &&
                 name.any { it.isLetter() } &&
-                name.uppercase() !in commonWords &&
+                !isBlockInstruction &&
                 !name.all { it.isDigit() } &&
                 !name.contains("@") // Not a UPI ID
     }

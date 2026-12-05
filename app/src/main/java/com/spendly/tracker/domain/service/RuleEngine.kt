@@ -148,12 +148,16 @@ class RuleEngine @Inject constructor() {
         smsText: String?,
         condition: RuleCondition
     ): Boolean {
-        val fieldValue = getFieldValue(transaction, smsText, condition.field)
+        val fieldValue = condition.field.readFrom(transaction, smsText)
 
         return when (condition.operator) {
             ConditionOperator.EQUALS -> fieldValue.equals(condition.value, ignoreCase = true)
             ConditionOperator.NOT_EQUALS -> !fieldValue.equals(condition.value, ignoreCase = true)
             ConditionOperator.CONTAINS -> fieldValue.contains(condition.value, ignoreCase = true)
+            ConditionOperator.CONTAINS_ALL_WORDS -> {
+                val words = condition.value.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                words.isNotEmpty() && words.all { fieldValue.contains(it, ignoreCase = true) }
+            }
             ConditionOperator.NOT_CONTAINS -> !fieldValue.contains(condition.value, ignoreCase = true)
             ConditionOperator.STARTS_WITH -> fieldValue.startsWith(condition.value, ignoreCase = true)
             ConditionOperator.ENDS_WITH -> fieldValue.endsWith(condition.value, ignoreCase = true)
@@ -179,7 +183,9 @@ class RuleEngine @Inject constructor() {
             }
             ConditionOperator.NOT_IN -> !condition.value.split(",").map { it.trim() }
                 .any { fieldValue.equals(it, ignoreCase = true) }
-            ConditionOperator.REGEX_MATCHES -> Regex(condition.value).containsMatchIn(fieldValue)
+            // A pattern that doesn't compile matches nothing, rather than failing the caller.
+            ConditionOperator.REGEX_MATCHES -> runCatching { Regex(condition.value).containsMatchIn(fieldValue) }
+                .getOrDefault(false)
             ConditionOperator.CONTAINS_ANY_KEYWORD,
             ConditionOperator.CONTAINS_ALL_KEYWORDS,
             ConditionOperator.EQUALS_ANY_KEYWORD,
@@ -195,38 +201,6 @@ class RuleEngine @Inject constructor() {
                 )
             ConditionOperator.IS_EMPTY -> fieldValue.isBlank()
             ConditionOperator.IS_NOT_EMPTY -> fieldValue.isNotBlank()
-        }
-    }
-
-    private fun getFieldValue(
-        transaction: TransactionEntity,
-        smsText: String?,
-        field: TransactionField
-    ): String {
-        return when (field) {
-            TransactionField.AMOUNT -> transaction.amount.toString()
-            TransactionField.TYPE -> transaction.transactionType.name
-            TransactionField.CATEGORY -> transaction.category ?: ""
-            TransactionField.MERCHANT -> transaction.merchantName
-            TransactionField.NARRATION -> transaction.description ?: ""
-            TransactionField.SMS_TEXT -> {
-                val fromScan = smsText?.trim().orEmpty()
-                if (fromScan.isNotEmpty()) fromScan else transaction.smsBody.orEmpty()
-            }
-            TransactionField.BANK_NAME -> transaction.bankName ?: ""
-            TransactionField.TRANSACTION_HOUR ->
-                String.format("%02d", transaction.dateTime.hour)
-            TransactionField.TRANSACTION_TIME ->
-                String.format("%02d:%02d", transaction.dateTime.hour, transaction.dateTime.minute)
-            TransactionField.TRANSACTION_DAY_OF_WEEK ->
-                transaction.dateTime.dayOfWeek.value.toString()
-            TransactionField.TRANSACTION_DAY_OF_MONTH ->
-                String.format("%02d", transaction.dateTime.dayOfMonth)
-            TransactionField.TRANSACTION_DATE ->
-                transaction.dateTime.toLocalDate().toString()
-            TransactionField.SEARCHABLE_TEXT ->
-                QuickKeywordRuleMatcher.buildSearchableText(transaction, smsText)
-            TransactionField.TAGS -> transaction.tags
         }
     }
 
@@ -264,7 +238,7 @@ class RuleEngine @Inject constructor() {
                 continue
             }
 
-            val oldValue = getFieldValue(modifiedTransaction, null, action.field)
+            val oldValue = action.field.readFrom(modifiedTransaction)
             val (newTransaction, newValue) = applyAction(modifiedTransaction, action)
 
             if (oldValue != newValue) {
@@ -352,7 +326,7 @@ class RuleEngine @Inject constructor() {
                 }
                 transaction.copy(tags = newValue) to newValue
             }
-            else -> transaction to getFieldValue(transaction, null, action.field)
+            else -> transaction to action.field.readFrom(transaction)
         }
     }
 

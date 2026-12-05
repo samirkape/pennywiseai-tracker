@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Spendly adaptive-icon foreground (108dp layer). Drawn at 2/3 scale so it sits in the 72dp visible window.
+     Vector = sharp at any size, including the 288dp splash screen. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <group
+        android:scaleX="0.67611"
+        android:scaleY="0.67611"
+        android:translateX="159.41"
+        android:translateY="185.10">
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M560.343,300 H342 A110,110 0 0 0 232,410 V610 A110,110 0 0 0 342,720 H682 A110,110 0 0 0 792,610 V480.996 A152,152 0 0 1 560.343,300 Z M312,372 H376 A20,20 0 0 1 396,392 V430 A20,20 0 0 1 376,450 H312 A20,20 0 0 1 292,430 V392 A20,20 0 0 1 312,372 Z M311,590 H493 A19,19 0 0 1 512,609 V609 A19,19 0 0 1 493,628 H311 A19,19 0 0 1 292,609 V609 A19,19 0 0 1 311,590 Z M311,656 H403 A19,19 0 0 1 422,675 V675 A19,19 0 0 1 403,694 H311 A19,19 0 0 1 292,675 V675 A19,19 0 0 1 311,656 Z" />
+        <path
+            android:fillColor="#FFC933"
+            android:pathData="M588,360 A112,112 0 1 0 812,360 A112,112 0 1 0 588,360 Z" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#E39B00"
+            android:strokeWidth="9"
+            android:pathData="M626,360 A74,74 0 1 0 774,360 A74,74 0 1 0 626,360 Z" />
+    </group>
+</vector>

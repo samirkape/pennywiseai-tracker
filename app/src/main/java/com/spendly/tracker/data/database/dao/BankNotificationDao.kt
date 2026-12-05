@@ -24,6 +24,12 @@ interface BankNotificationDao {
     @Query("SELECT * FROM bank_notifications WHERE processed = 0 ORDER BY posted_at ASC")
     suspend fun getUnprocessed(): List<BankNotificationEntity>
 
+    @Query("SELECT * FROM bank_notifications WHERE id = :id AND processed = 0")
+    suspend fun getPending(id: Long): BankNotificationEntity?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM bank_notifications WHERE transaction_id = :id AND sender_alias IN (:senders))")
+    suspend fun hasLinkedNotification(id: Long, senders: List<String>): Boolean
+
     @Query("SELECT * FROM bank_notifications ORDER BY posted_at ASC")
     fun getAllNotifications(): Flow<List<BankNotificationEntity>>
 

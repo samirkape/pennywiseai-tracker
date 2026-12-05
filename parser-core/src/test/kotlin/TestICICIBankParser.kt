@@ -93,6 +93,12 @@ class ICICIBankParserTest {
                 shouldParse = false
             ),
             ParserTestCase(
+                name = "Prepaid card OTP is not a transaction",
+                message = "123456 is One-Time Password for INR 478.00 transaction towards SAMPLE MERCHANT using ICICI Bank INR Prepaid Card XX1234. OTPs are SECRET. DO NOT disclose",
+                sender = "AX-ICICIT-S",
+                shouldParse = false
+            ),
+            ParserTestCase(
                 name = "Credit card bill payment is classified as CC_BILL_PAYMENT transfer",
                 message = "Payment of Rs 26,266.00 has been received on your ICICI Bank Credit Card XX9006 through Bharat Bill Payment System on 06-DEC-25.",
                 sender = "AD-ICICIT-S",
@@ -179,15 +185,11 @@ class ICICIBankParserTest {
                 )
             ),
             ParserTestCase(
-                name = "NEFT credited to beneficiary is EXPENSE",
-                message = "ICICI BANK NEFT Transaction with reference number IN12603221231681 for Rs. 22050.00 has been credited to the beneficiary account on 01-02-2026 at 10:32:51",
+                // Delivery report for an outgoing NEFT; the debit SMS already booked it.
+                name = "NEFT credited to beneficiary - Should Not Parse",
+                message = "ICICI BANK NEFT Transaction with reference number IN00000000000000 for Rs. 22050.00 has been credited to the beneficiary account on 01-02-2026 at 10:32:51",
                 sender = "JD-ICICIT-S",
-                expected = ExpectedTransaction(
-                    amount = BigDecimal("22050.00"),
-                    currency = "INR",
-                    type = TransactionType.EXPENSE,
-                    merchant = "NEFT Transfer"
-                )
+                shouldParse = false
             ),
             ParserTestCase(
                 name = "IMPS dual-account debit is TRANSFER",
@@ -245,6 +247,65 @@ class ICICIBankParserTest {
                     merchant = "VARUNBEVERAGES LIMI Dividend",
                     accountLast4 = "227",
                     balance = BigDecimal("111231.93")
+                )
+            ),
+            ParserTestCase(
+                name = "Prepaid card debit takes the merchant from \"Info-\"",
+                message = "Dear Customer, Rs 250.00 debited from ICICI Bank Prepaid Card 1234 on 17-Nov-26. Info- SAMPLE CAFE. The Available Balance is Rs 1,000.00 . Call 0000000000 for dispute or SMS BLOCK 1234 to 0000000000.",
+                sender = "JD-ICICIT-S",
+                expected = ExpectedTransaction(
+                    amount = BigDecimal("250.00"),
+                    currency = "INR",
+                    type = TransactionType.EXPENSE,
+                    merchant = "SAMPLE CAFE"
+                )
+            ),
+            ParserTestCase(
+                name = "ACH loan EMI to a housing finance lender is an EXPENSE, not INVESTMENT",
+                message = "ICICI Bank Acc XX710 debited Rs. 26,916.00 on 10-Nov-26 InfoACH*LICHousin.Avl Bal Rs. 5,35,311.86.To dispute call 0000000000 or SMS BLOCK 710 to 0000000000",
+                sender = "BP-ICICIT-S",
+                expected = ExpectedTransaction(
+                    amount = BigDecimal("26916.00"),
+                    currency = "INR",
+                    type = TransactionType.EXPENSE,
+                    accountLast4 = "710",
+                    balance = BigDecimal("535311.86")
+                )
+            ),
+            ParserTestCase(
+                name = "ACH EMI to BAJAJ FINSERV is an EXPENSE (\"finserv\" isn't NSE)",
+                message = "ICICI Bank Acc XX710 debited Rs. 4,500.00 on 10-Nov-26 InfoACH*BAJAJ FINSERV EMI.Avl Bal Rs. 50,000.00.To dispute call 0000000000",
+                sender = "BP-ICICIT-S",
+                expected = ExpectedTransaction(
+                    amount = BigDecimal("4500.00"),
+                    currency = "INR",
+                    type = TransactionType.EXPENSE,
+                    accountLast4 = "710",
+                    balance = BigDecimal("50000.00")
+                )
+            ),
+            ParserTestCase(
+                name = "NACH loan EMI to Edelweiss is an EXPENSE, not INVESTMENT",
+                message = "ICICI Bank Acc XX710 debited Rs. 5,000.00 on 10-Nov-26 InfoNACH*EDELWEISS FINANCE LOAN EMI.Avl Bal Rs. 45,000.00.To dispute call 0000000000",
+                sender = "BP-ICICIT-S",
+                expected = ExpectedTransaction(
+                    amount = BigDecimal("5000.00"),
+                    currency = "INR",
+                    type = TransactionType.EXPENSE,
+                    accountLast4 = "710",
+                    balance = BigDecimal("45000.00")
+                )
+            ),
+            ParserTestCase(
+                name = "NACH SIP to Edelweiss Financial Services stays INVESTMENT",
+                message = "ICICI Bank Acc XX710 debited Rs. 2,000.00 on 10-Nov-26 InfoNACH*EDELWEISS FINANCIAL SERVICES.Avl Bal Rs. 43,000.00.To dispute call 0000000000",
+                sender = "BP-ICICIT-S",
+                expected = ExpectedTransaction(
+                    amount = BigDecimal("2000.00"),
+                    currency = "INR",
+                    type = TransactionType.INVESTMENT,
+                    accountLast4 = "710",
+                    balance = BigDecimal("43000.00")
                 )
             ),
             ParserTestCase(

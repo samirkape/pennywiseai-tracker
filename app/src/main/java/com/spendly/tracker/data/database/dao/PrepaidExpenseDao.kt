@@ -27,13 +27,34 @@ interface PrepaidExpenseDao {
     fun getByIdFlow(id: Long): Flow<PrepaidExpenseEntity?>
 
     @Query("SELECT * FROM prepaid_expenses WHERE source_transaction_id = :transactionId LIMIT 1")
+    fun getByTransactionIdFlow(transactionId: Long): Flow<PrepaidExpenseEntity?>
+
+    @Query("SELECT * FROM prepaid_expenses WHERE source_transaction_id = :transactionId LIMIT 1")
     suspend fun getByTransactionId(transactionId: Long): PrepaidExpenseEntity?
 
     /** Active plans ending within the given date window — powers upcoming-renewal surfacing. */
     @Query("""
-        SELECT * FROM prepaid_expenses
-        WHERE status = 'ACTIVE' AND end_date BETWEEN :fromDate AND :untilDate
-        ORDER BY end_date ASC
+        SELECT ending.* FROM prepaid_expenses AS ending
+        WHERE ending.status = 'ACTIVE' AND ending.start_date <= :fromDate
+          AND ending.end_date BETWEEN :fromDate AND :untilDate
+          AND NOT EXISTS (
+              SELECT 1
+              FROM prepaid_expenses AS successor
+              JOIN transactions AS payment ON payment.id = successor.source_transaction_id
+              WHERE successor.status = 'ACTIVE'
+                AND TRIM(successor.merchant_name) = TRIM(ending.merchant_name) COLLATE NOCASE
+                AND successor.category = ending.category COLLATE NOCASE
+                AND successor.currency = ending.currency COLLATE NOCASE
+                AND successor.profile_id IS ending.profile_id
+                AND successor.end_date > ending.end_date
+                AND successor.start_date > ending.start_date
+                AND successor.start_date BETWEEN DATE(ending.end_date, '-7 days')
+                                             AND DATE(ending.end_date, '+1 day')
+                AND successor.source_transaction_id != ending.source_transaction_id
+                AND payment.is_deleted = 0
+                AND DATE(payment.date_time) <= :fromDate
+          )
+        ORDER BY ending.end_date ASC
     """)
     suspend fun getUpcomingRenewals(fromDate: LocalDate, untilDate: LocalDate): List<PrepaidExpenseEntity>
 

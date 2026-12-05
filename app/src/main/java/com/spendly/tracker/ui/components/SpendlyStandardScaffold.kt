@@ -1,5 +1,6 @@
 package com.spendly.tracker.ui.components
 
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
@@ -36,6 +37,8 @@ fun SpendlyStandardScaffold(
     snackbarHost: @Composable () -> Unit = {},
     floatingActionButton: @Composable () -> Unit = {},
     containerColor: Color = MaterialTheme.colorScheme.background,
+    actions: @Composable RowScope.() -> Unit = {},
+    bottomBar: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val pinnedScrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -46,8 +49,10 @@ fun SpendlyStandardScaffold(
             .nestedScroll(topBarScroll.nestedScrollConnection),
         containerColor = containerColor,
         snackbarHost = snackbarHost,
+        bottomBar = bottomBar,
         topBar = {
             TopAppBar(
+                actions = actions,
                 title = {
                     Text(
                         text = title,

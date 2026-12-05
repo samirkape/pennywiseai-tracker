@@ -6,8 +6,6 @@ import android.os.Bundle
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.spendly.tracker.data.backup.AutoBackupManager
-import com.spendly.tracker.data.manager.AdManager
-import com.spendly.tracker.data.manager.PremiumManager
 import com.spendly.tracker.data.manager.SmsScanManager
 import com.spendly.tracker.data.preferences.UserPreferencesRepository
 import com.spendly.tracker.data.repository.AppLockRepository
@@ -42,12 +40,6 @@ class SpendlyApplication : Application(), Configuration.Provider {
     lateinit var smsScanManager: SmsScanManager
 
     @Inject
-    lateinit var adManager: AdManager
-
-    @Inject
-    lateinit var premiumManager: PremiumManager
-
-    @Inject
     lateinit var autoBackupManager: AutoBackupManager
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -75,8 +67,6 @@ class SpendlyApplication : Application(), Configuration.Provider {
         PrepaidRenewalReminderWorker.enqueuePeriodic(this)
         scheduleSavingsGoalReminder()
         com.spendly.tracker.widget.SavingsWidgetUpdateWorker.enqueueOneShot(this)
-        adManager.initialize()
-        premiumManager.connect()
         scheduleAutoBackup()
     }
 

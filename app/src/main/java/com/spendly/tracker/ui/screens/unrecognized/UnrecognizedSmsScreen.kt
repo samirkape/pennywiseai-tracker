@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import com.spendly.tracker.ui.effects.overScrollVertical
 import com.spendly.tracker.ui.effects.rememberOverscrollFlingBehavior
@@ -30,12 +31,14 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.spendly.tracker.data.database.entity.UnrecognizedSmsEntity
+import com.spendly.tracker.domain.model.SmsSuggestion
 import com.spendly.tracker.ui.components.CustomTitleTopAppBar
 import com.spendly.tracker.ui.components.SpendlyEmptyState
 import com.spendly.tracker.ui.components.shimmer
 import com.spendly.tracker.ui.components.cards.SpendlyCardV2
 import com.spendly.tracker.ui.theme.Dimensions
 import com.spendly.tracker.ui.theme.Spacing
+import com.spendly.tracker.utils.CurrencyFormatter
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
@@ -53,8 +56,18 @@ fun UnrecognizedSmsScreen(
     val unrecognizedMessages by viewModel.unrecognizedMessages.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val showReported by viewModel.showReported.collectAsStateWithLifecycle()
+    val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
+    val teach by viewModel.teach.collectAsStateWithLifecycle()
+    val taughtTemplates by viewModel.taughtTemplates.collectAsStateWithLifecycle()
+    val taughtSenders by viewModel.taughtSenders.collectAsStateWithLifecycle()
+    val autoAddOffers by viewModel.autoAddOffers.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
     var selectedMessage by remember { mutableStateOf<UnrecognizedSmsEntity?>(null) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        viewModel.notices.collect { snackbarHostState.showSnackbar(it) }
+    }
 
     val scrollBehaviorSmall = TopAppBarDefaults.pinnedScrollBehavior()
     val scrollBehaviorLarge = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -76,6 +89,7 @@ fun UnrecognizedSmsScreen(
     Scaffold(
         modifier = modifier.nestedScroll(scrollBehaviorLarge.nestedScrollConnection),
         containerColor = Color.Transparent,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             CustomTitleTopAppBar(
                 scrollBehaviorSmall = scrollBehaviorSmall,
@@ -194,6 +208,32 @@ fun UnrecognizedSmsScreen(
                 }
             }
 
+            // The offer waits here because a confirmation often comes from an alert, which has no room to ask.
+            items(autoAddOffers, key = { "auto_add_${it.key}" }) { sender ->
+                SpendlyCardV2(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        Text(
+                            "Add messages like this from ${sender.name} automatically?",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "Only new messages that a learned format reads. You can switch it off under the sender's learned formats.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                            Button(onClick = { viewModel.setAutoAdd(sender, true) }) {
+                                Text("Turn on")
+                            }
+                            TextButton(onClick = { viewModel.dismissAutoAddOffer(sender) }) {
+                                Text("Not now")
+                            }
+                        }
+                    }
+                }
+            }
+
             // Loading State — skeleton items
             if (isLoading) {
                 items(4) {
@@ -227,7 +267,10 @@ fun UnrecognizedSmsScreen(
                     ) {
                         UnrecognizedSmsItem(
                             message = message,
+                            suggestion = suggestions[message.id],
                             onAddAsTransaction = { onAddAsTransaction(message.id) },
+                            onAddTaught = { viewModel.addTaught(message) },
+                            onTeach = { viewModel.teachMessage(message) },
                             onReport = {
                                 viewModel.reportMessage(message)
                             },
@@ -241,6 +284,27 @@ fun UnrecognizedSmsScreen(
                 }
             }
         }
+    }
+
+    // Teach sheet (#279)
+    teach?.let { state ->
+        val senderKey = com.spendly.tracker.data.preferences.TaughtTemplatesStore.normalize(state.sender)
+        val taughtSender = taughtSenders.firstOrNull { it.key == senderKey }
+        TeachMessageSheet(
+            state = state,
+            templates = taughtTemplates.filter { it.senderKey == senderKey },
+            autoAddOn = taughtSender?.autoAdd == true,
+            onAutoAddChange = { on -> taughtSender?.let { viewModel.setAutoAdd(it, on) } },
+            onTap = viewModel::onTeachTap,
+            onSelectField = viewModel::onTeachField,
+            onSelectType = viewModel::onTeachType,
+            onSelectCurrency = viewModel::onTeachCurrency,
+            onSelectFormat = viewModel::onTeachFormat,
+            onMerchantTyped = viewModel::onTeachMerchantTyped,
+            onDeleteTemplate = viewModel::deleteTemplate,
+            onSave = viewModel::saveTeach,
+            onDismiss = viewModel::dismissTeach,
+        )
     }
 
     // Delete confirmation dialog
@@ -285,7 +349,10 @@ fun UnrecognizedSmsScreen(
 @Composable
 private fun UnrecognizedSmsItem(
     message: UnrecognizedSmsEntity,
+    suggestion: SmsSuggestion?,
     onAddAsTransaction: () -> Unit,
+    onAddTaught: () -> Unit,
+    onTeach: () -> Unit,
     onReport: () -> Unit,
     onDelete: () -> Unit,
     onCreateRule: () -> Unit,
@@ -340,6 +407,13 @@ private fun UnrecognizedSmsItem(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
+            suggestion?.let { read ->
+                SmsSuggestionCard(
+                    suggestion = read,
+                    onAdd = if (read.taught) onAddTaught else onAddAsTransaction,
+                )
+            }
+
             // Primary action buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -377,6 +451,15 @@ private fun UnrecognizedSmsItem(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                TextButton(onClick = onTeach) {
+                    Icon(
+                        Icons.Default.School,
+                        contentDescription = null,
+                        modifier = Modifier.size(Dimensions.Icon.small),
+                    )
+                    Spacer(modifier = Modifier.width(Spacing.xs))
+                    Text("Teach")
+                }
                 if (!message.reported) {
                     FilledTonalButton(onClick = onReport) {
                         Icon(
@@ -392,6 +475,61 @@ private fun UnrecognizedSmsItem(
                         contentDescription = "Delete",
                         tint = MaterialTheme.colorScheme.error,
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmsSuggestionCard(
+    suggestion: SmsSuggestion,
+    onAdd: () -> Unit,
+) {
+    val transaction = suggestion.transaction
+    SpendlyCardV2(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer
+        )
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            Text(
+                text = if (suggestion.taught) "Your learned format reads" else "Looks like a transaction",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = CurrencyFormatter.formatCurrency(transaction.amount, transaction.currency),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    Text(
+                        text = listOfNotNull(
+                            transaction.type.name.lowercase().replaceFirstChar { it.uppercase() },
+                            transaction.merchant,
+                            transaction.accountLast4?.let { "••$it" },
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    if (!suggestion.taught && suggestion.confidence != null) {
+                        Text(
+                            text = "Confidence ${suggestion.confidence}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                }
+                Button(onClick = onAdd) {
+                    Text(if (suggestion.taught) "Add" else "Review")
                 }
             }
         }

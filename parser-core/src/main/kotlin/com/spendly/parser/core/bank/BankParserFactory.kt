@@ -20,6 +20,7 @@ object BankParserFactory {
         JuspayParser(),
         CashfreeParser(),  // Cashfree payment gateway (India) — grouped with other aggregators
         SliceParser(),
+        PhonePeWalletParser(),  // PhonePe wallet (India); wallet messages only
         SuryodayBankParser(),  // Suryoday Small Finance Bank (India) — SSFBNK
         CredParser(),
         LazyPayParser(),
@@ -82,13 +83,18 @@ object BankParserFactory {
         // mention Transfer365, and Agricola claims the shared "Transfer365" sender (it gates its own parse()
         // on an "AGRICOLA" body marker, so a Transfer365-sender SMS from another bank falls through).
         BancoAgricolaParser(),  // Banco Agricola (El Salvador) — senders "Agricola" and "Transfer365"
+        MashreqEgyptParser(),  // Mashreq Egypt / Mashreq NEO (Egypt) — sender "Mashreq NEO"; must precede
+        // MashreqBankParser, which claims every "SHREQ" sender and would read these EGP messages as UAE ones.
         MashreqBankParser(),  // Mashreq Bank (UAE)
         CharlesSchwabParser(),  // Charles Schwab (USA)
         NavyFederalParser(),  // Navy Federal Credit Union (USA)
         AdelFiParser(),  // AdelFi Credit Union (USA)
         AlecuBankParser(),  // ALECU Credit Union (USA)
+        BelarusbankParser(), // Belarusbank (Belarus)
         PriorbankParser(),  // Priorbank (Belarus)
         AlinmaBankParser(),  // Alinma Bank (Saudi Arabia)
+        QNBParser(),  // QNB (Qatar) — sender "QNB"
+        DohaBankParser(),  // Doha Bank (Qatar) — sender "DohaBank"
         NabilBankParser(),  // Nabil Bank (Nepal) — must be before NMBBankParser (NMB handles NABIL senders broadly)
         NMBTanzaniaParser(),  // NMB Bank Plc (Tanzania) — shares NMB sender with Nepal NMB; must precede it so content-aware dispatch tries TZS/Swahili first
         NMBBankParser(),  // NMB Bank / Nabil Bank (Nepal)
@@ -112,13 +118,16 @@ object BankParserFactory {
         CIBEgyptParser(),  // CIB - Commercial International Bank (Egypt)
         ArabBankParser(),  // Arab Bank (Egypt) — multi-currency card, English + Arabic SMS
         NationalBankOfEgyptParser(),  // National Bank of Egypt / NBE (Egypt) — Arabic SMS (#762)
+        BanqueMisrParser(),  // Banque Misr (Egypt) — sender "Banque Misr", Arabic account + English/Arabic card SMS
         JordanIslamicBankParser(),  // Jordan Islamic Bank (Jordan) — JIB, Arabic SMS
         IslamicInternationalArabBankParser(),  // Islamic International Arab Bank (Jordan) — ARABIISLAMI
         BankAlEtihadParser(),  // Bank al Etihad (Jordan) — BankEtihad
         SafwaIslamicBankParser(),  // Safwa Islamic Bank (Jordan)
+        OrangeMoneyJordanParser(),  // Orange Money (Jordan) — OrangeMoney wallet
         DhanlaxmiBankParser(),  // Dhanlaxmi Bank (India)
         DOPBankParser(),  // Department of Post (India)
         HuntingtonBankParser(),  // Huntington Bank (USA)
+        StandardCharteredBangladeshParser(),  // StanChartBD, must precede shared-brand parsers
         StandardCharteredNigeriaParser(),  // Standard Chartered Bank Nigeria - must precede the India/Pakistan parser (shared sender)
         StandardCharteredBankParser(),  // Standard Chartered Bank (India and Pakistan)
         EquitasBankParser(),  // Equitas Small Finance Bank (India)
@@ -149,6 +158,7 @@ object BankParserFactory {
         CIMBThaiParser(),  // CIMB Thai (Thailand)
         KTCCreditCardParser(),  // KTC Credit Card (Thailand)
         TBankParser(),  // T-Bank / Tinkoff (Russia)
+        DubaiFirstParser(),  // Dubai First (UAE credit cards, app notifications)
         ChaseUKParser(),  // Chase UK (GBP, app notifications) — before the US Chase parser
         ChaseBankParser(),  // Chase Bank (USA)
         Trading212Parser(),  // Trading 212 (app notifications)
@@ -157,6 +167,8 @@ object BankParserFactory {
         SNBAlAhliBankParser(),  // Saudi National Bank / Al Ahli Bank (Saudi Arabia)
         STCBankParser(),  // STC Bank (Saudi Arabia)
         SabbBankParser(),  // SABB - Saudi Awwal Bank (Saudi Arabia)
+        MobilyPayParser(),  // Mobily Pay (Saudi Arabia)
+        BarqParser(),  // Barq (Saudi Arabia)
         D360BankParser(),  // D360 Bank (Saudi Arabia)
         MBankCZParser(),  // mBank CZ (Czech Republic)
         SparkasseRheinMaasParser(),  // Sparkasse Rhein-Maas (Germany)
@@ -168,6 +180,9 @@ object BankParserFactory {
         NationsTrustBankParser(),  // Nations Trust Bank (Sri Lanka)
         NationalSavingsBankParser(),  // National Savings Bank / NSB (Sri Lanka)
         NDBBankParser(),  // National Development Bank / NDB (Sri Lanka)
+        ComBankParser(),  // Commercial Bank of Ceylon / ComBank (Sri Lanka) (#848)
+        CityBankBangladeshParser(),  // City Bank PLC (Bangladesh)
+        IFICBangladeshParser(),  // IFIC Bank (Bangladesh)
         BRACBankParser(),  // BRAC Bank (Bangladesh) (#943)
         BkashParser(),  // bKash (Bangladesh) — mobile money
         AccessBankParser(),  // Access Bank (Nigeria)

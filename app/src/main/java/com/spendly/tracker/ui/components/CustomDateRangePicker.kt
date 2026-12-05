@@ -1,8 +1,11 @@
 package com.spendly.tracker.ui.components
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
@@ -14,41 +17,61 @@ fun CustomDateRangePickerDialog(
     onConfirm: (startDate: LocalDate, endDate: LocalDate) -> Unit,
     initialStartDate: LocalDate? = null,
     initialEndDate: LocalDate? = null,
+    /**
+     * When set, a "Now" action is shown. It confirms the selected start with an open-ended end,
+     * so callers can keep the range running up to the current day.
+     */
+    onConfirmNow: ((startDate: LocalDate) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     // Convert LocalDate to milliseconds using epoch day to avoid timezone issues
     // Using epoch day (days since 1970-01-01) ensures consistent date handling across timezones
     val initialStartMillis = initialStartDate?.toEpochDay()?.let { it * 86400000L }
     val initialEndMillis = initialEndDate?.toEpochDay()?.let { it * 86400000L }
+    val today = LocalDate.now()
 
     val dateRangePickerState = rememberDateRangePickerState(
         initialSelectedStartDateMillis = initialStartMillis,
         initialSelectedEndDateMillis = initialEndMillis
     )
 
+    val selectedStartMillis = dateRangePickerState.selectedStartDateMillis
+    val selectedStartDate = selectedStartMillis?.let { LocalDate.ofEpochDay(it / 86400000L) }
+    val canStartNow = onConfirmNow != null && selectedStartDate != null && !selectedStartDate.isAfter(today)
+
     DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
-            TextButton(
-                onClick = {
-                    val startMillis = dateRangePickerState.selectedStartDateMillis
-                    val endMillis = dateRangePickerState.selectedEndDateMillis
-
-                    if (startMillis != null && endMillis != null) {
-                        // Convert milliseconds to LocalDate using epoch day to avoid timezone issues
-                        val startDate = LocalDate.ofEpochDay(startMillis / 86400000L)
-                        val endDate = LocalDate.ofEpochDay(endMillis / 86400000L)
-
-                        // Validate date range (should always be true with Material DateRangePicker, but be defensive)
-                        if (startDate <= endDate) {
-                            onConfirm(startDate, endDate)
-                        }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onConfirmNow != null) {
+                    TextButton(
+                        onClick = { selectedStartDate?.let(onConfirmNow) },
+                        enabled = canStartNow,
+                    ) {
+                        Text("Now")
                     }
-                },
-                enabled = dateRangePickerState.selectedStartDateMillis != null &&
-                         dateRangePickerState.selectedEndDateMillis != null
-            ) {
-                Text("OK")
+                }
+                TextButton(
+                    onClick = {
+                        val startMillis = dateRangePickerState.selectedStartDateMillis
+                        val endMillis = dateRangePickerState.selectedEndDateMillis
+
+                        if (startMillis != null && endMillis != null) {
+                            // Convert milliseconds to LocalDate using epoch day to avoid timezone issues
+                            val startDate = LocalDate.ofEpochDay(startMillis / 86400000L)
+                            val endDate = LocalDate.ofEpochDay(endMillis / 86400000L)
+
+                            // Validate date range (should always be true with Material DateRangePicker, but be defensive)
+                            if (startDate <= endDate) {
+                                onConfirm(startDate, endDate)
+                            }
+                        }
+                    },
+                    enabled = dateRangePickerState.selectedStartDateMillis != null &&
+                             dateRangePickerState.selectedEndDateMillis != null
+                ) {
+                    Text("OK")
+                }
             }
         },
         dismissButton = {
@@ -62,10 +85,18 @@ fun CustomDateRangePickerDialog(
             state = dateRangePickerState,
             modifier = Modifier,
             title = {
-                Text(
-                    text = "Select Date Range",
+                Column(
                     modifier = Modifier.padding(start = 24.dp, end = 12.dp, top = 16.dp)
-                )
+                ) {
+                    Text(text = "Select Date Range")
+                    if (onConfirmNow != null) {
+                        Text(
+                            text = "Pick a start date, then tap Now to keep tracking through today.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             },
             headline = {
                 DateRangePickerDefaults.DateRangePickerHeadline(

@@ -1,12 +1,15 @@
 package com.spendly.tracker.connector.data.analysis
 
 import com.spendly.tracker.connector.domain.AnalysisWindow
-import com.spendly.tracker.connector.domain.Essentiality
+import com.spendly.tracker.connector.domain.Beneficiary
 import com.spendly.tracker.connector.domain.ExpenseBehaviour
 import com.spendly.tracker.connector.domain.FinancialType
 import com.spendly.tracker.connector.domain.PaymentMethod
+import com.spendly.tracker.connector.domain.Recurrence
 import com.spendly.tracker.connector.domain.RefundKind
 import com.spendly.tracker.connector.domain.RefundMatchStatus
+import com.spendly.tracker.connector.domain.SpendingFlexibility
+import com.spendly.tracker.connector.domain.SpendingNature
 import com.spendly.tracker.connector.domain.WindowUnit
 import com.spendly.tracker.data.database.entity.LoanDirection
 import com.spendly.tracker.data.database.entity.TransactionEntity
@@ -727,7 +730,7 @@ class SpendAnalysisBuilderTest {
 
         val entertainment = analysis.categories.first { it.category == "Entertainment" }
         assertEquals(ExpenseBehaviour.FIXED, entertainment.behaviour)
-        assertEquals(Essentiality.DISCRETIONARY, entertainment.essentiality)
+        assertEquals(SpendingNature.LIFESTYLE, entertainment.nature)
         assertEquals(BigDecimal("1947.00"), analysis.health!!.recurringExpenseTotal)
     }
 
@@ -737,8 +740,72 @@ class SpendAnalysisBuilderTest {
 
         val category = analysis.categories.single()
         assertEquals("Uncategorised", category.category)
-        assertEquals(Essentiality.UNKNOWN, category.essentiality)
+        assertEquals(SpendingNature.UNKNOWN, category.nature)
         assertEquals(ExpenseBehaviour.UNKNOWN, category.behaviour)
+    }
+
+    // ---- Classification rollups ---------------------------------------------
+
+    @Test
+    fun classificationDimensionsStayIndependent() {
+        val analysis = build(
+            listOf(
+                tx(1, "6000.00", merchant = "BigBasket", category = "Groceries"),
+                tx(2, "3000.00", merchant = "Apollo Hospital", category = "Healthcare"),
+                tx(3, "4000.00", merchant = "Netflix", category = "Entertainment"),
+                tx(4, "10000.00", merchant = "Landlord", category = "Rent")
+            )
+        )
+
+        val nature = analysis.natureTotals.associate { it.nature to it.netExpense }
+        assertEquals(BigDecimal("9000.00"), nature[SpendingNature.ESSENTIAL])
+        assertEquals(BigDecimal("4000.00"), nature[SpendingNature.LIFESTYLE])
+        assertEquals(BigDecimal("10000.00"), nature[SpendingNature.OBLIGATION])
+
+        val flexibility = analysis.flexibilityTotals.associate { it.flexibility to it.netExpense }
+        assertEquals(BigDecimal("13000.00"), flexibility[SpendingFlexibility.NON_DISCRETIONARY])
+        assertEquals(BigDecimal("6000.00"), flexibility[SpendingFlexibility.SEMI_DISCRETIONARY])
+        assertEquals(BigDecimal("4000.00"), flexibility[SpendingFlexibility.DISCRETIONARY])
+
+        // The hospital bill is essential and one-off at the same time.
+        val recurrence = analysis.recurrenceTotals.associate { it.recurrence to it.netExpense }
+        assertEquals(BigDecimal("3000.00"), recurrence[Recurrence.ONE_OFF])
+        assertEquals(BigDecimal("14000.00"), recurrence[Recurrence.RECURRING])
+
+        val beneficiary = analysis.beneficiaryTotals.associate { it.beneficiary to it.netExpense }
+        assertEquals(BigDecimal("16000.00"), beneficiary[Beneficiary.HOUSEHOLD])
+    }
+
+    @Test
+    fun marketplaceRowsKeepTheirNatureUnknown() {
+        val analysis = build(
+            listOf(
+                tx(1, "1000.00", merchant = "Amazon", category = "Shopping"),
+                tx(2, "500.00", merchant = "Netflix", category = "Entertainment")
+            )
+        )
+
+        val unknown = analysis.natureTotals.first { it.nature == SpendingNature.UNKNOWN }
+        assertEquals(BigDecimal("1000.00"), unknown.netExpense)
+        assertEquals(1, analysis.dataQuality.unknownSpendingNatureCount)
+    }
+
+    @Test
+    fun familySupportTransfersCarryTheObligationBeneficiary() {
+        val brief = briefOf(
+            tx(
+                1,
+                "5000.00",
+                type = TransactionType.TRANSFER,
+                merchant = "Family Support",
+                category = "Family Support"
+            )
+        )
+
+        assertEquals(FinancialType.TRANSFER, brief.type)
+        assertEquals(SpendingNature.OBLIGATION, brief.spendingNature)
+        assertEquals(Beneficiary.PARENTS, brief.beneficiary)
+        assertEquals(Recurrence.RECURRING, brief.recurrence)
     }
 
     // ---- Data quality -------------------------------------------------------

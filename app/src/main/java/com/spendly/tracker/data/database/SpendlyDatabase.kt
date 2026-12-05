@@ -26,6 +26,7 @@ import com.spendly.tracker.data.database.dao.TransactionGroupDao
 import com.spendly.tracker.data.database.dao.RuleApplicationDao
 import com.spendly.tracker.data.database.dao.RuleDao
 import com.spendly.tracker.data.database.dao.SubscriptionDao
+import com.spendly.tracker.data.database.dao.SubscriptionSuggestionDao
 import com.spendly.tracker.data.database.dao.SalaryMonthOverrideDao
 import com.spendly.tracker.data.database.dao.TransactionDao
 import com.spendly.tracker.data.database.dao.TransactionReceiptDao
@@ -54,6 +55,7 @@ import com.spendly.tracker.data.database.entity.TransactionGroupEntity
 import com.spendly.tracker.data.database.entity.RuleApplicationEntity
 import com.spendly.tracker.data.database.entity.RuleEntity
 import com.spendly.tracker.data.database.entity.SubscriptionEntity
+import com.spendly.tracker.data.database.entity.SubscriptionSuggestionEntity
 import com.spendly.tracker.data.database.entity.SalaryMonthOverrideEntity
 import com.spendly.tracker.data.database.entity.TransactionEntity
 import com.spendly.tracker.data.database.entity.TransactionReceiptEntity
@@ -64,6 +66,10 @@ import com.spendly.tracker.data.database.entity.PrepaidAllocationEntity
 import com.spendly.tracker.data.database.entity.PrepaidExpenseEntity
 import com.spendly.tracker.data.database.dao.PrepaidAllocationDao
 import com.spendly.tracker.data.database.dao.PrepaidExpenseDao
+import com.spendly.tracker.data.database.dao.PlannedPurchaseDao
+import com.spendly.tracker.data.database.entity.PlannedPurchaseEntity
+import com.spendly.tracker.data.database.entity.PurchaseFundingEntity
+import com.spendly.tracker.data.database.entity.PurchaseProtectedRateEntity
 
 /**
  * The Spendly Room database.
@@ -76,10 +82,14 @@ import com.spendly.tracker.data.database.dao.PrepaidExpenseDao
  * @property autoMigrations List of automatic migrations between versions.
  */
 @Database(
-    entities = [TransactionEntity::class, SubscriptionEntity::class, ChatMessage::class, MerchantMappingEntity::class, MerchantAliasEntity::class, CategoryEntity::class, AccountBalanceEntity::class, UnrecognizedSmsEntity::class, CardEntity::class, RuleEntity::class, RuleApplicationEntity::class, ExchangeRateEntity::class, BudgetEntity::class, BudgetCategoryEntity::class, BudgetMonthSnapshotEntity::class, BudgetCategoryMonthSnapshotEntity::class, TransactionSplitEntity::class, BankNotificationEntity::class, LoanEntity::class, TransactionGroupEntity::class, ProfileEntity::class, SalaryMonthOverrideEntity::class, TransactionReceiptEntity::class, InsightsCacheEntity::class, GoalEntity::class, GoalContributionEntity::class, PrepaidExpenseEntity::class, PrepaidAllocationEntity::class],
-    version = 67,
+    entities = [TransactionEntity::class, SubscriptionEntity::class, SubscriptionSuggestionEntity::class, ChatMessage::class, MerchantMappingEntity::class, MerchantAliasEntity::class, CategoryEntity::class, AccountBalanceEntity::class, UnrecognizedSmsEntity::class, CardEntity::class, RuleEntity::class, RuleApplicationEntity::class, ExchangeRateEntity::class, BudgetEntity::class, BudgetCategoryEntity::class, BudgetMonthSnapshotEntity::class, BudgetCategoryMonthSnapshotEntity::class, TransactionSplitEntity::class, BankNotificationEntity::class, LoanEntity::class, TransactionGroupEntity::class, ProfileEntity::class, SalaryMonthOverrideEntity::class, TransactionReceiptEntity::class, InsightsCacheEntity::class, GoalEntity::class, GoalContributionEntity::class, PrepaidExpenseEntity::class, PrepaidAllocationEntity::class, PlannedPurchaseEntity::class, PurchaseFundingEntity::class, PurchaseProtectedRateEntity::class],
+    version = 73,
     exportSchema = true,
     autoMigrations = [
+        AutoMigration(from = 68, to = 69),
+        AutoMigration(from = 69, to = 70),
+        AutoMigration(from = 70, to = 71),
+        AutoMigration(from = 71, to = 72),
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4),
@@ -138,12 +148,14 @@ import com.spendly.tracker.data.database.dao.PrepaidExpenseDao
         // 62→63 is a manual migration registered in DatabaseModule (add merchant_manually_edited + category_manually_edited columns)
         // 65→66 is a manual migration registered in DatabaseModule (add amount_manually_edited column)
         // 66→67 is a manual migration registered in DatabaseModule (add last_used_at column to merchant_aliases)
+        // 67→68 is a manual migration registered in DatabaseModule (add classification override columns to transactions)
     ]
 )
 @TypeConverters(Converters::class)
 abstract class SpendlyDatabase : RoomDatabase() {
     abstract fun transactionDao(): TransactionDao
     abstract fun subscriptionDao(): SubscriptionDao
+    abstract fun subscriptionSuggestionDao(): SubscriptionSuggestionDao
     abstract fun chatDao(): ChatDao
     abstract fun merchantMappingDao(): MerchantMappingDao
     abstract fun merchantAliasDao(): MerchantAliasDao
@@ -168,6 +180,7 @@ abstract class SpendlyDatabase : RoomDatabase() {
     abstract fun goalContributionDao(): GoalContributionDao
     abstract fun prepaidExpenseDao(): PrepaidExpenseDao
     abstract fun prepaidAllocationDao(): PrepaidAllocationDao
+    abstract fun plannedPurchaseDao(): PlannedPurchaseDao
 
     companion object {
         const val DATABASE_NAME = "spendly_database"
@@ -212,7 +225,8 @@ abstract class SpendlyDatabase : RoomDatabase() {
                         MIGRATION_63_64,
                         MIGRATION_64_65,
                         MIGRATION_65_66,
-                        MIGRATION_66_67
+                        MIGRATION_66_67,
+                        MIGRATION_67_68
                     )
                     .build()
                 INSTANCE = instance
@@ -848,6 +862,44 @@ abstract class SpendlyDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // Track when a merchant alias was last applied to an SMS/transaction
                 db.execSQL("ALTER TABLE `merchant_aliases` ADD COLUMN `last_used_at` TEXT DEFAULT NULL")
+            }
+        }
+
+        val MIGRATION_67_68 = object : Migration(67, 68) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Persist user corrections of the inferred classification.
+                // NULL means "no override"; the inference remains the fallback.
+                db.execSQL("ALTER TABLE `transactions` ADD COLUMN `spending_nature_override` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `transactions` ADD COLUMN `spending_flexibility_override` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `transactions` ADD COLUMN `beneficiary_override` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `transactions` ADD COLUMN `recurrence_override` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `transactions` ADD COLUMN `subcategory_override` TEXT DEFAULT NULL")
+            }
+        }
+
+        val MIGRATION_72_73 = object : Migration(72, 73) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS subscription_suggestions (
+                        `key` TEXT NOT NULL PRIMARY KEY,
+                        merchant TEXT NOT NULL,
+                        currency TEXT NOT NULL,
+                        amount TEXT NOT NULL,
+                        nextPayment TEXT NOT NULL,
+                        observedAt TEXT NOT NULL,
+                        transactionId INTEGER,
+                        category TEXT,
+                        bank TEXT,
+                        mandateId TEXT,
+                        smsBody TEXT,
+                        status TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_transactions_merchant_name_date_time ON transactions(merchant_name, date_time)"
+                )
             }
         }
 

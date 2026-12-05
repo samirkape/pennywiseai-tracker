@@ -62,7 +62,10 @@ data class PrepaidExpenseEntity(
     val updatedAt: LocalDateTime = LocalDateTime.now(),
 
     @ColumnInfo(name = "cancelled_at")
-    val cancelledAt: LocalDateTime? = null
+    val cancelledAt: LocalDateTime? = null,
+
+    @ColumnInfo(name = "exact_coverage", defaultValue = "0")
+    val exactCoverage: Boolean = false
 )
 
 enum class PrepaidExpenseStatus {

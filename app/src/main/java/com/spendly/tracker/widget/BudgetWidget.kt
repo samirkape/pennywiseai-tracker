@@ -1,52 +1,55 @@
 package com.spendly.tracker.widget
 
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.unit.DpSize
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
 import androidx.glance.LocalSize
-import androidx.glance.action.actionStartActivity
-import androidx.glance.action.clickable
+import androidx.glance.action.Action
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.SizeMode
-import androidx.glance.appwidget.cornerRadius
+import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Alignment
-import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
-import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
-import androidx.glance.text.Text
-import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
 import com.spendly.tracker.MainActivity
-import com.spendly.tracker.utils.CurrencyFormatter
+import com.spendly.tracker.R
+import com.spendly.tracker.ui.theme.Spacing
+import com.spendly.tracker.ui.theme.Typography
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import java.math.BigDecimal
+import java.text.NumberFormat
+import java.time.LocalDate
 
+/** Spendable balance and time left in the active budget cycle. */
 class BudgetWidget : GlanceAppWidget() {
 
-    override val sizeMode = SizeMode.Responsive(
-        setOf(
-            DpSize(180.dp, 100.dp),
-            DpSize(280.dp, 160.dp)
-        )
-    )
+    override val sizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val data = try {
+        val initial = try {
             withTimeoutOrNull(5000L) {
                 BudgetWidgetDataStore.getData(context).first()
             } ?: BudgetWidgetData()
@@ -56,203 +59,163 @@ class BudgetWidget : GlanceAppWidget() {
         }
 
         provideContent {
+            // A session still alive when the worker writes recomposes from
+            // here; provideGlance doesn't run again for it.
+            val data by remember { BudgetWidgetDataStore.getData(context) }.collectAsState(initial)
             GlanceTheme(
-                colors = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                colors = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     GlanceTheme.colors
-                else
-                    SpendlyWidgetTheme.colors
-            ) {
-                BudgetWidgetContent(data)
-            }
-        }
-    }
-
-    @Composable
-    private fun BudgetWidgetContent(data: BudgetWidgetData) {
-        val hasBudget = data.totalLimit > BigDecimal.ZERO
-
-        Column(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .padding(16.dp)
-                .background(GlanceTheme.colors.widgetBackground)
-                .clickable(actionStartActivity<MainActivity>()),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (!hasBudget) {
-                NoBudgetContent()
-            } else {
-                BudgetOverviewContent(data)
-            }
-        }
-    }
-
-    @Composable
-    private fun NoBudgetContent() {
-        Column(
-            modifier = GlanceModifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = "Monthly Budget",
-                style = TextStyle(
-                    color = GlanceTheme.colors.onSurface,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            )
-            Spacer(modifier = GlanceModifier.height(6.dp))
-            Text(
-                text = "Tap to set up",
-                style = TextStyle(
-                    color = GlanceTheme.colors.onSurfaceVariant,
-                    fontSize = 12.sp
-                )
-            )
-        }
-    }
-
-    @Composable
-    private fun BudgetOverviewContent(data: BudgetWidgetData) {
-        val size = LocalSize.current
-        val isSmall = size.width < 280.dp
-        val statusColor = SpendlyWidgetTheme.budgetStatusColor(data.percentageUsed)
-
-        // Title row with percentage
-        Row(
-            modifier = GlanceModifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Monthly Budget",
-                style = TextStyle(
-                    color = GlanceTheme.colors.onSurface,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            )
-            Spacer(modifier = GlanceModifier.defaultWeight())
-            Text(
-                text = "${data.percentageUsed.toInt()}% used",
-                style = TextStyle(
-                    color = statusColor,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            )
-        }
-
-        Spacer(modifier = GlanceModifier.height(10.dp))
-
-        // Spent amount (large)
-        Text(
-            text = CurrencyFormatter.formatCurrency(data.totalSpent, data.currency),
-            style = TextStyle(
-                color = statusColor,
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold
-            )
-        )
-
-        Spacer(modifier = GlanceModifier.height(8.dp))
-
-        // Progress bar
-        val progressWidth = (data.percentageUsed / 100f * 300f).coerceIn(4f, 300f)
-
-        Box(
-            modifier = GlanceModifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .cornerRadius(4.dp)
-                .background(GlanceTheme.colors.surfaceVariant),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            if (data.percentageUsed > 0f) {
-                Spacer(
-                    modifier = GlanceModifier
-                        .width(progressWidth.dp)
-                        .height(8.dp)
-                        .cornerRadius(4.dp)
-                        .background(statusColor)
-                )
-            }
-        }
-
-        // Show details and savings only in large layout
-        if (!isSmall) {
-            Spacer(modifier = GlanceModifier.height(8.dp))
-
-            // "of ₹55,000" + remaining on same row
-            Row(
-                modifier = GlanceModifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "of ${CurrencyFormatter.formatCurrency(data.totalLimit, data.currency)}",
-                    style = TextStyle(
-                        color = GlanceTheme.colors.onSurfaceVariant,
-                        fontSize = 12.sp
-                    )
-                )
-                Spacer(modifier = GlanceModifier.defaultWeight())
-                val remainingText = if (data.remaining >= BigDecimal.ZERO) {
-                    "${CurrencyFormatter.formatCurrency(data.remaining, data.currency)} left"
                 } else {
-                    "${CurrencyFormatter.formatCurrency(data.remaining.abs(), data.currency)} over"
+                    SpendlyWidgetTheme.colors
                 }
-                Text(
-                    text = remainingText,
-                    style = TextStyle(
-                        color = GlanceTheme.colors.onSurface,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+            ) {
+                Content(data)
+            }
+        }
+    }
+
+    @Composable
+    private fun Content(data: BudgetWidgetData) {
+        val context = LocalContext.current
+        val size = LocalSize.current
+        val fontScale = context.resources.configuration.fontScale.coerceAtLeast(1f)
+        val height = size.height / fontScale
+        val width = size.width / fontScale
+        val roomy = height >= 146.dp
+        val accent = ColorProvider(R.color.widget_budget_accent)
+        WidgetCard(action = openBudgets(context), compact = !roomy) {
+            if (data.totalLimit <= BigDecimal.ZERO) {
+                WidgetEmptyState(
+                    title = context.getString(R.string.widget_budget_empty_title),
+                    hint = context.getString(R.string.widget_budget_empty_hint),
+                    button = if (roomy) context.getString(R.string.widget_budget_create) else null,
+                    onButton = if (roomy) openBudgets(context) else null
                 )
+                return@WidgetCard
             }
 
-            Spacer(modifier = GlanceModifier.height(6.dp))
+            val days = data.daysUntilReset(LocalDate.now())
+            val showTile = height >= 120.dp && width >= 252.dp && days != null
+            val amountSize = when {
+                roomy && width >= 320.dp -> Typography.headlineLarge.fontSize
+                roomy && width >= 280.dp -> Typography.headlineMedium.fontSize
+                else -> Typography.headlineSmall.fontSize
+            }
+            val over = wholeUnits(data.remaining) < BigDecimal.ZERO
 
-            // Daily allowance + savings
             Row(
                 modifier = GlanceModifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (data.dailyAllowance > BigDecimal.ZERO) {
-                    Text(
-                        text = "${CurrencyFormatter.formatCurrency(data.dailyAllowance, data.currency)}/day",
-                        style = TextStyle(
-                            color = GlanceTheme.colors.onSurfaceVariant,
-                            fontSize = 12.sp
+                Column(modifier = GlanceModifier.defaultWeight()) {
+                    Row(
+                        modifier = GlanceModifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WidgetHeading(
+                            text = context.getString(R.string.widget_budget_title),
+                            icon = R.drawable.ic_widget_budget,
+                            accent = accent,
+                            modifier = GlanceModifier.defaultWeight()
                         )
-                    )
-                }
-
-                if (data.totalIncome > BigDecimal.ZERO) {
-                    Spacer(modifier = GlanceModifier.defaultWeight())
-
-                    val savingsColor = SpendlyWidgetTheme.savingsColor(data.netSavings >= BigDecimal.ZERO)
-
-                    val savingsText = buildString {
-                        append(if (data.netSavings >= BigDecimal.ZERO) "Saved " else "Over ")
-                        append(CurrencyFormatter.formatCurrency(data.netSavings.abs(), data.currency))
-                        data.savingsDelta?.let { delta ->
-                            if (delta.compareTo(BigDecimal.ZERO) != 0) {
-                                append(if (delta >= BigDecimal.ZERO) " \u2191" else " \u2193")
-                            }
+                        if (!showTile && days != null) {
+                            Spacer(GlanceModifier.width(Spacing.xs))
+                            WidgetLabel(
+                                text = if (days == 0) context.getString(R.string.widget_budget_resets_today)
+                                else context.resources.getQuantityString(R.plurals.widget_budget_days_to_reset, days, days),
+                                color = accent,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
                     }
+                    if (roomy) Spacer(GlanceModifier.height(7.dp))
+                    WidgetAmount(
+                        text = totalText(data.remaining.abs(), data.currency),
+                        fontSize = amountSize,
+                        color = if (over) GlanceTheme.colors.error else ColorProvider(R.color.widget_card_text)
+                    )
+                    WidgetLabel(context.getString(
+                        if (over) R.string.widget_budget_over_label else R.string.widget_budget_left_label
+                    ))
+                }
 
-                    Text(
-                        text = savingsText,
-                        style = TextStyle(
-                            color = savingsColor,
-                            fontSize = 12.sp,
+                if (showTile && days != null) {
+                    Spacer(GlanceModifier.width(Spacing.sm))
+                    Countdown(days, fontScale, if (roomy) 80.dp * fontScale else null)
+                }
+            }
+
+            if (height >= 104.dp) {
+                Spacer(GlanceModifier.height(if (roomy) 10.dp else Spacing.xs))
+                Spacer(GlanceModifier.fillMaxWidth().height(1.dp).background(ColorProvider(R.color.widget_budget_divider)))
+                Spacer(GlanceModifier.height(if (roomy) Spacing.sm else Spacing.xs))
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val showAllowance = data.dailyAllowance > BigDecimal.ZERO && days != 0
+                    if (showAllowance) {
+                        WidgetLabel(
+                            text = context.getString(
+                                R.string.widget_budget_daily_allowance,
+                                totalText(data.dailyAllowance, data.currency)
+                            ),
+                            modifier = GlanceModifier.defaultWeight(),
+                            color = accent,
                             fontWeight = FontWeight.Medium
                         )
-                    )
+                    }
+                    if (!showAllowance || width >= 252.dp) {
+                        if (showAllowance) Spacer(GlanceModifier.width(Spacing.sm))
+                        WidgetLabel(context.getString(
+                            R.string.widget_budget_limit,
+                            totalText(data.totalLimit, data.currency)
+                        ))
+                    }
                 }
+            }
+        }
+    }
+
+    @Composable
+    private fun Countdown(days: Int, fontScale: Float, tileHeight: Dp?) {
+        val context = LocalContext.current
+        val accent = ColorProvider(R.color.widget_budget_accent)
+        val tile = GlanceModifier.width(104.dp * fontScale)
+        Column(
+            modifier = (if (tileHeight == null) tile else tile.height(tileHeight))
+                .background(ImageProvider(R.drawable.bg_widget_countdown))
+                .padding(horizontal = 10.dp, vertical = Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (days == 0) {
+                WidgetLabel(
+                    text = context.getString(R.string.widget_budget_resets_today),
+                    color = accent,
+                    fontWeight = FontWeight.Medium
+                )
+            } else {
+                WidgetAmount(
+                    text = NumberFormat.getIntegerInstance().format(days),
+                    fontSize = Typography.headlineMedium.fontSize,
+                    color = accent
+                )
+                WidgetLabel(
+                    text = context.resources.getQuantityString(R.plurals.widget_budget_until_reset, days),
+                    color = accent,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.sp
+                )
             }
         }
     }
 }
+
+/** The app's Budgets screen. The data URI keeps this PendingIntent apart from the goal widgets'. */
+private fun openBudgets(context: Context): Action = actionStartActivity(
+    Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        data = "spendly-widget://budget-widget".toUri()
+        putExtra(MainActivity.EXTRA_OPEN_BUDGETS, true)
+    }
+)

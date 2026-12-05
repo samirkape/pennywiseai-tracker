@@ -33,7 +33,6 @@ import com.spendly.tracker.data.backup.ImportResult
 import com.spendly.tracker.data.backup.ImportStrategy
 import com.spendly.tracker.data.backup.RestoreOptions
 import com.spendly.tracker.R
-import com.spendly.tracker.data.manager.PremiumManager
 import com.spendly.tracker.data.manager.SmsScanManager
 import com.spendly.tracker.data.repository.SalaryMonthOverrideRepository
 import com.spendly.tracker.data.repository.TransactionRepository
@@ -49,6 +48,7 @@ import kotlinx.coroutines.flow.first
 import java.io.File
 import java.net.URLEncoder
 import java.time.LocalDate
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 @HiltViewModel
@@ -63,7 +63,6 @@ class SettingsViewModel @Inject constructor(
     private val autoBackupManager: AutoBackupManager,
     private val salaryMonthOverrideRepository: SalaryMonthOverrideRepository,
     private val smsScanManager: SmsScanManager,
-    private val premiumManager: PremiumManager,
     private val contactsResolver: ContactsResolver,
     private val connectorPreferencesRepository: ConnectorPreferencesRepository,
     private val secureKeyStore: SecureKeyStore
@@ -96,10 +95,6 @@ class SettingsViewModel @Inject constructor(
     
     private var currentDownloadId: Long? = null
     
-    // Premium state
-    val isPremium: StateFlow<Boolean> = premiumManager.isPremium
-    val purchaseError: StateFlow<String?> = premiumManager.purchaseError
-    val isPurchasing: StateFlow<Boolean> = premiumManager.isPurchasing
 
     // Developer mode state
     val isDeveloperModeEnabled = userPreferencesRepository.isDeveloperModeEnabled
@@ -545,15 +540,16 @@ class SettingsViewModel @Inject constructor(
     fun setUnifiedCurrencyMode(enabled: Boolean) {
         viewModelScope.launch {
             userPreferencesRepository.setUnifiedCurrencyMode(enabled)
-            com.spendly.tracker.widget.RecentTransactionsWidgetUpdateWorker.enqueueOneShot(context)
+            com.spendly.tracker.widget.WidgetRefresher.refreshTransactionWidgets(context)
         }
     }
 
     fun setDisplayCurrency(currency: String) {
         viewModelScope.launch {
             userPreferencesRepository.setDisplayCurrency(currency)
-            com.spendly.tracker.widget.RecentTransactionsWidgetUpdateWorker.enqueueOneShot(context)
+            // Clear first: clearing after the refresh could wipe what its worker just wrote.
             com.spendly.tracker.widget.RecentTransactionsWidgetDataStore.clear(context)
+            com.spendly.tracker.widget.WidgetRefresher.refreshTransactionWidgets(context)
         }
     }
 
@@ -766,10 +762,12 @@ class SettingsViewModel @Inject constructor(
     fun importBackup(uri: android.net.Uri, strategy: ImportStrategy = ImportStrategy.MERGE) {
         viewModelScope.launch {
             try {
+                val restoreStartedAt = System.currentTimeMillis()
                 _importExportMessage.value = context.getString(R.string.backup_restore_importing)
                 val result = backupImporter.importBackup(uri, strategy)
                 when (result) {
                     is ImportResult.Success -> {
+                        com.spendly.tracker.widget.WidgetRefresher.refreshTransactionWidgets(context)
                         val message = when (strategy) {
                             ImportStrategy.REPLACE_ALL -> context.getString(
                                 R.string.backup_restore_success_overwrite,
@@ -783,13 +781,7 @@ class SettingsViewModel @Inject constructor(
                                 result.skippedDuplicates,
                             )
                         }
-                        val ts = result.latestTransactionTimestamp
-                        if (ts != null) {
-                            _importExportMessage.value = null
-                            _postRestoreScanInfo.value = PostRestoreScanInfo(message, ts)
-                        } else {
-                            _importExportMessage.value = message
-                        }
+                        showRestoreSuccess(result, message, restoreStartedAt)
                     }
                     is ImportResult.Error -> {
                         _importExportMessage.value = "Import failed: ${result.message}"
@@ -809,23 +801,19 @@ class SettingsViewModel @Inject constructor(
     fun importBackup(uri: android.net.Uri, options: RestoreOptions) {
         viewModelScope.launch {
             try {
+                val restoreStartedAt = System.currentTimeMillis()
                 _importExportMessage.value = context.getString(R.string.backup_restore_importing)
                 val result = backupImporter.importBackup(uri, options)
                 when (result) {
                     is ImportResult.Success -> {
+                        com.spendly.tracker.widget.WidgetRefresher.refreshTransactionWidgets(context)
                         val message = context.getString(
                             R.string.backup_restore_success_merge,
                             result.importedTransactions,
                             result.importedCategories,
                             result.skippedDuplicates,
                         )
-                        val ts = result.latestTransactionTimestamp
-                        if (ts != null) {
-                            _importExportMessage.value = null
-                            _postRestoreScanInfo.value = PostRestoreScanInfo(message, ts)
-                        } else {
-                            _importExportMessage.value = message
-                        }
+                        showRestoreSuccess(result, message, restoreStartedAt)
                     }
                     is ImportResult.Error -> {
                         _importExportMessage.value = "Import failed: ${result.message}"
@@ -836,6 +824,24 @@ class SettingsViewModel @Inject constructor(
                 _importExportMessage.value = "Import error: ${e.message}"
                 Log.e("SettingsViewModel", "Import error", e)
             }
+        }
+    }
+
+    private fun showRestoreSuccess(
+        result: ImportResult.Success,
+        message: String,
+        restoreStartedAt: Long
+    ) {
+        val latestTransaction = result.latestTransactionTimestamp
+        val backupAge = result.backupCreatedTimestamp?.let { restoreStartedAt - it }
+        val recentlyCreated = backupAge != null && backupAge in 0 until TimeUnit.MINUTES.toMillis(1)
+
+        if (latestTransaction != null && !recentlyCreated) {
+            _importExportMessage.value = null
+            _postRestoreScanInfo.value = PostRestoreScanInfo(message, latestTransaction)
+        } else {
+            _postRestoreScanInfo.value = null
+            _importExportMessage.value = message
         }
     }
 
@@ -887,13 +893,6 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun purchasePremium(activity: android.app.Activity) {
-        premiumManager.launchPurchaseFlow(activity)
-    }
-
-    fun clearPurchaseError() {
-        premiumManager.clearError()
-    }
 }
 
 enum class DownloadState {

@@ -264,19 +264,12 @@ class ICICIBankParser : BaseIndianBankParser() {
         // Info: Amazon. Available Limit: …" (#887). Ends at the trailer clause, not
         // the first period, so "WWW.AMAZON.IN" stays whole.
         Regex(
-            """\bInfo:\s+(.+?)\.\s+(?:Available|Avl|Call|Not\s+you)\b""",
+            // Prepaid card writes "Info- MERCHANT. The Available Balance is …".
+            """\bInfo[:\-]\s*(.+?)\.\s+(?:The\s+)?(?:Available|Avl|Call|Not\s+you)\b""",
             RegexOption.IGNORE_CASE
         ).find(message)?.let { match ->
             val merchant = cleanMerchantName(match.groupValues[1].trim())
             if (isValidMerchantName(merchant)) return merchant
-        }
-
-        // Pattern 0: NEFT/RTGS transfer to beneficiary - use "NEFT Transfer" as merchant
-        // These are outgoing transfers where we don't know the beneficiary name
-        if (message.contains("credited to the beneficiary", ignoreCase = true) ||
-            message.contains("credited to beneficiary", ignoreCase = true)
-        ) {
-            return "NEFT Transfer"
         }
 
         // Pattern 0b: Incoming NEFT credit - "Info NEFT-<refcode>-<PAYER NAME>"
@@ -593,6 +586,9 @@ class ICICIBankParser : BaseIndianBankParser() {
     }
 
     override fun isTransactionMessage(message: String): Boolean {
+        // The "inr" keyword below would otherwise accept OTPs ("OTP for INR 478.00 ...").
+        if (isNonTransactionMessage(message)) return false
+
         val lowerMessage = message.lowercase()
 
         // Skip SMS BLOCK instructions (not a transaction)
@@ -649,14 +645,6 @@ class ICICIBankParser : BaseIndianBankParser() {
 
     override fun extractTransactionType(message: String): TransactionType? {
         val lowerMessage = message.lowercase()
-
-        // NEFT/RTGS transfer confirmation to sender - "credited to the beneficiary account"
-        // This means the sender's money was sent OUT to the beneficiary
-        if (lowerMessage.contains("credited to the beneficiary") ||
-            lowerMessage.contains("credited to beneficiary")
-        ) {
-            return TransactionType.EXPENSE
-        }
 
         // Credit card transactions - both "ICICI Bank Credit Card" and "ICICI Bank Card" with spent
         if ((lowerMessage.contains("icici bank credit card") ||

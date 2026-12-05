@@ -2,13 +2,18 @@ package com.spendly.tracker.presentation.add
 
 import android.content.Context
 import android.net.Uri
+import android.widget.Toast
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
+import com.spendly.tracker.R
 import com.spendly.tracker.navigation.AddTransaction
+import com.spendly.tracker.presentation.prepaid.PrepaidCoverageInput
+import com.spendly.tracker.presentation.prepaid.renewalInput
 import com.spendly.tracker.data.database.entity.AccountBalanceEntity
 import com.spendly.tracker.data.database.entity.BudgetImpactType
+import com.spendly.tracker.data.database.entity.TransactionEntity
 import com.spendly.tracker.data.database.entity.TransactionType
 import com.spendly.tracker.data.database.entity.TransferKind
 import com.spendly.tracker.data.database.entity.SubscriptionState
@@ -21,11 +26,16 @@ import com.spendly.tracker.data.repository.BudgetGroupRepository
 import com.spendly.tracker.data.repository.UnrecognizedSmsRepository
 import com.spendly.tracker.domain.usecase.AddTransactionUseCase
 import com.spendly.tracker.domain.usecase.AddSubscriptionUseCase
+import com.spendly.tracker.domain.repository.RuleRepository
+import com.spendly.tracker.domain.service.RuleEngine
 import com.spendly.tracker.data.repository.CategoryRepository
 import com.spendly.tracker.data.repository.PrepaidExpenseRepository
+import com.spendly.tracker.data.repository.PlannedPurchaseRepository
 import com.spendly.tracker.data.repository.TransactionRepository
 import com.spendly.tracker.domain.usecase.GetCategoriesUseCase
 import android.util.Log
+import com.spendly.tracker.data.manager.TaughtMessageBooker
+import com.spendly.tracker.data.mapper.toEntityType
 import com.spendly.tracker.data.database.entity.TransactionSplitEntity
 import com.spendly.tracker.ui.components.SplitItem
 import com.spendly.tracker.utils.MerchantNameMatcher
@@ -33,6 +43,7 @@ import com.spendly.tracker.utils.UnrecognizedSmsPrefillParser
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
@@ -58,9 +69,16 @@ class AddViewModel @Inject constructor(
     private val userPreferencesRepository: UserPreferencesRepository,
     private val receiptManager: ReceiptManager,
     private val unrecognizedSmsRepository: UnrecognizedSmsRepository,
+    private val plannedPurchaseRepository: PlannedPurchaseRepository,
+    private val taughtMessageBooker: TaughtMessageBooker,
+    private val ruleRepository: RuleRepository,
+    private val ruleEngine: RuleEngine,
 ) : ViewModel() {
 
-    private val unrecognizedSmsId: Long = savedStateHandle.toRoute<AddTransaction>().unrecognizedSmsId
+    private val route = savedStateHandle.toRoute<AddTransaction>()
+    private val unrecognizedSmsId = route.unrecognizedSmsId
+    private val sharedText = route.sharedText
+    private val plannedPurchaseId = route.plannedPurchaseId
 
     private var isCategoryManuallySet = false
 
@@ -78,22 +96,38 @@ class AddViewModel @Inject constructor(
 
     // Prepaid Expense Tab State
     private val _prepaidExpenseUiState = MutableStateFlow(PrepaidExpenseUiState())
-    val prepaidExpenseUiState: StateFlow<PrepaidExpenseUiState> = _prepaidExpenseUiState.asStateFlow()
+    internal val prepaidExpenseUiState: StateFlow<PrepaidExpenseUiState> = _prepaidExpenseUiState.asStateFlow()
 
 
     init {
         viewModelScope.launch {
             val baseCurrency = userPreferencesRepository.baseCurrency.first()
-            _transactionUiState.update { it.copy(currency = baseCurrency) }
+            val purchase = plannedPurchaseId.takeIf { it.isNotEmpty() }
+                ?.let { plannedPurchaseRepository.queuedPurchase(it) }
+            _transactionUiState.update {
+                it.copy(currency = purchase?.currency ?: baseCurrency, amount = purchase?.price?.toPlainString() ?: it.amount)
+            }
             _subscriptionUiState.update { it.copy(currency = baseCurrency) }
-            _prepaidExpenseUiState.update { it.copy(currency = baseCurrency) }
+            val renewal = route.renewPrepaidPlanId.takeIf { it > 0 }?.let { prepaidExpenseRepository.getPlanById(it) }
+            _prepaidExpenseUiState.update { state ->
+                if (renewal == null) state.copy(currency = baseCurrency)
+                else state.copy(
+                    merchantName = renewal.merchantName,
+                    category = renewal.category,
+                    currency = renewal.currency,
+                    coverageInput = renewal.renewalInput(state.paymentDate)
+                )
+            }
             _allUsedTags.value = transactionRepository.getAllUsedTags()
             _allKnownMerchants.value = transactionRepository.getDistinctMerchantNames()
             if (unrecognizedSmsId > 0) {
                 loadUnrecognizedSmsPrefill(unrecognizedSmsId)
+            } else if (sharedText.isNotBlank()) {
+                applySharedTextPrefill(sharedText)
             }
         }
         observeMerchantForCategoryPrefill()
+        observeRulesForCategoryPrefill()
     }
 
     @OptIn(FlowPreview::class)
@@ -114,20 +148,93 @@ class AddViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Fills the category from the user's rules before the transaction is saved, so the
+     * Add form shows what the SMS path would apply. Only the category is taken from a
+     * rule; blocking, renames, tags and moves are not applied. A category the user
+     * picked (or a transfer, which has none) is left alone. Runs after the learned
+     * merchant category, so a rule has the last word.
+     */
+    @OptIn(FlowPreview::class)
+    private fun observeRulesForCategoryPrefill() {
+        viewModelScope.launch {
+            _transactionUiState
+                .map { Triple(it.merchant, it.amount, it.transactionType) }
+                .distinctUntilChanged()
+                .debounce(RULES_DEBOUNCE_MS)
+                .collect {
+                    val state = _transactionUiState.value
+                    val amount = state.amount.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
+                        ?: return@collect
+                    if (isCategoryManuallySet || state.merchant.isBlank() ||
+                        state.transactionType == TransactionType.TRANSFER
+                    ) {
+                        return@collect
+                    }
+                    val body = state.sourceSmsBody ?: sharedText.takeIf { it.isNotBlank() }
+                    val draft = TransactionEntity(
+                        amount = amount,
+                        merchantName = state.merchant.trim(),
+                        category = state.category,
+                        transactionType = state.transactionType,
+                        dateTime = state.date,
+                        smsBody = body,
+                        bankName = state.selectedAccount?.bankName,
+                        smsSender = state.sourceSmsSender,
+                        transactionHash = "",
+                        currency = state.currency
+                    )
+                    val rules = ruleRepository.getActiveRulesByType(state.transactionType)
+                    val ruled = ruleEngine.evaluateRules(draft, body, rules).first.category
+                    if (ruled == state.category) return@collect
+                    _transactionUiState.update { current ->
+                        // Still the form we evaluated, and the user hasn't picked a category meanwhile.
+                        if (!isCategoryManuallySet && current.merchant == state.merchant &&
+                            current.amount == state.amount &&
+                            current.transactionType == state.transactionType
+                        ) {
+                            current.copy(category = ruled, categoryError = validateCategory(ruled))
+                        } else {
+                            current
+                        }
+                    }
+                }
+        }
+    }
+
+    /**
+     * Text shared into the app (receipt, forwarded bank SMS): kept verbatim in
+     * notes, with a best-guess amount/currency prefilled when the text makes one
+     * clear. The user reviews and saves — nothing is written automatically.
+     */
+    private fun applySharedTextPrefill(text: String) {
+        val guess = SharedTextAmount.extract(text)
+        _transactionUiState.update { current ->
+            current.copy(
+                notes = text,
+                amount = guess?.amount?.stripTrailingZeros()?.toPlainString() ?: current.amount,
+                currency = guess?.currency ?: current.currency,
+            )
+        }
+    }
+
     private suspend fun loadUnrecognizedSmsPrefill(id: Long) {
         val message = unrecognizedSmsRepository.getById(id) ?: return
+        val timestamp = message.receivedAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val taught = taughtMessageBooker.read(message.sender, message.smsBody, timestamp)
         val prefill = UnrecognizedSmsPrefillParser.parse(message)
         _transactionUiState.update { current ->
             current.copy(
-                amount = prefill.amount?.stripTrailingZeros()?.toPlainString().orEmpty(),
-                merchant = prefill.merchant.orEmpty(),
-                category = when (prefill.transactionType) {
+                amount = (taught?.amount ?: prefill.amount)?.stripTrailingZeros()?.toPlainString().orEmpty(),
+                merchant = (taught?.merchant ?: prefill.merchant).orEmpty(),
+                category = when (taught?.type?.toEntityType() ?: prefill.transactionType) {
                     TransactionType.INCOME -> "Income"
                     TransactionType.INVESTMENT -> "Investment"
                     else -> current.category
                 },
-                transactionType = prefill.transactionType,
-                paymentChannel = if (prefill.transactionType == TransactionType.CREDIT) {
+                transactionType = taught?.type?.toEntityType() ?: prefill.transactionType,
+                currency = taught?.currency ?: prefill.currency ?: current.currency,
+                paymentChannel = if ((taught?.type?.toEntityType() ?: prefill.transactionType) == TransactionType.CREDIT) {
                     PaymentChannel.CREDIT_CARD
                 } else {
                     PaymentChannel.ACCOUNT
@@ -460,7 +567,7 @@ class AddViewModel @Inject constructor(
         _transactionUiState.update { it.copy(splits = splits) }
     }
 
-    fun saveTransaction(onSuccess: () -> Unit) {
+    fun saveTransaction(onSuccess: (Long) -> Unit) {
         val state = _transactionUiState.value
         
         val amountError = validateAmount(state.amount)
@@ -528,10 +635,20 @@ class AddViewModel @Inject constructor(
                     _applyToAllFromMerchant.value = false
                 }
 
-                com.spendly.tracker.widget.RecentTransactionsWidgetUpdateWorker.enqueueOneShot(appContext)
-                com.spendly.tracker.widget.SavingsWidgetUpdateWorker.enqueueOneShot(appContext)
+                com.spendly.tracker.widget.WidgetRefresher.refreshTransactionWidgets(appContext)
 
-                onSuccess()
+                if (plannedPurchaseId.isNotEmpty()) {
+                    val linked = try {
+                        plannedPurchaseRepository.linkPurchase(plannedPurchaseId, transactionId, onlyQueued = true)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (!linked) Toast.makeText(appContext, R.string.planned_purchases_record_link_error, Toast.LENGTH_LONG).show()
+                }
+
+                onSuccess(transactionId)
             } catch (e: Exception) {
                 _transactionUiState.update { currentState ->
                     currentState.copy(
@@ -697,17 +814,17 @@ class AddViewModel @Inject constructor(
         }
     }
 
-    fun updatePrepaidTotalMonths(months: Int) {
-        _prepaidExpenseUiState.update { currentState ->
-            currentState.copy(totalMonths = months.coerceIn(2, 60))
-        }
+    internal fun updatePrepaidCoverage(input: PrepaidCoverageInput) {
+        _prepaidExpenseUiState.update { it.copy(coverageInput = input) }
     }
 
-    fun updatePrepaidStartDate(dateMillis: Long) {
-        val instant = Instant.ofEpochMilli(dateMillis)
-        val localDate = instant.atZone(ZoneId.systemDefault()).toLocalDate()
-        _prepaidExpenseUiState.update { currentState ->
-            currentState.copy(startDate = localDate)
+    fun updatePrepaidPaymentDate(date: LocalDate) {
+        _prepaidExpenseUiState.update { state ->
+            val input = state.coverageInput
+            state.copy(
+                paymentDate = date,
+                coverageInput = if (input.start == state.paymentDate) input.copy(start = date) else input
+            )
         }
     }
 
@@ -735,8 +852,10 @@ class AddViewModel @Inject constructor(
         _prepaidExpenseUiState.update { currentState -> currentState.copy(currency = currency) }
     }
 
-    fun savePrepaidExpense(onSuccess: () -> Unit) {
+    fun savePrepaidExpense(onSuccess: (Long) -> Unit) {
         val state = _prepaidExpenseUiState.value
+        val coverage = state.coverageInput.coverage ?: return
+        if (state.isLoading) return
 
         val merchantError = if (state.merchantName.isBlank()) "Merchant name is required" else null
         val amountError = validateAmount(state.amount)
@@ -753,21 +872,22 @@ class AddViewModel @Inject constructor(
             return
         }
 
+        _prepaidExpenseUiState.update { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {
             try {
-                _prepaidExpenseUiState.update { it.copy(isLoading = true) }
-                prepaidExpenseRepository.createPlan(
+                val id = prepaidExpenseRepository.createPlan(
                     merchantName = state.merchantName.trim(),
                     category = state.category,
                     totalAmount = BigDecimal(state.amount),
                     currency = state.currency,
-                    startDate = state.startDate,
-                    totalMonths = state.totalMonths,
-                    paymentDateTime = state.startDate.atStartOfDay(),
+                    coverage = coverage,
+                    paymentDateTime = state.paymentDate.atStartOfDay(),
                     accountNumber = null,
                     notes = state.notes.takeIf { it.isNotBlank() }
                 )
-                onSuccess()
+                onSuccess(id)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("AddViewModel", "Error saving prepaid expense", e)
                 _prepaidExpenseUiState.update { currentState ->
@@ -894,13 +1014,13 @@ data class SubscriptionUiState(
                 categoryError == null
 }
 
-data class PrepaidExpenseUiState(
+internal data class PrepaidExpenseUiState(
     val merchantName: String = "",
     val merchantError: String? = null,
     val amount: String = "",
     val amountError: String? = null,
-    val startDate: LocalDate = LocalDate.now(),
-    val totalMonths: Int = 6,
+    val paymentDate: LocalDate = LocalDate.now(),
+    val coverageInput: PrepaidCoverageInput = PrepaidCoverageInput(start = paymentDate),
     val category: String = "Others",
     val categoryError: String? = null,
     val notes: String = "",
@@ -910,12 +1030,12 @@ data class PrepaidExpenseUiState(
 ) {
     val isValid: Boolean
         get() = merchantName.isNotBlank() &&
-                amount.isNotBlank() &&
-                amount.toDoubleOrNull() != null &&
-                amount.toDouble() > 0 &&
-                totalMonths >= 2 &&
+                amount.toBigDecimalOrNull()?.let { it > BigDecimal.ZERO } == true &&
+                coverageInput.coverage != null &&
                 category.isNotBlank() &&
                 merchantError == null &&
                 amountError == null &&
                 categoryError == null
 }
+
+private const val RULES_DEBOUNCE_MS = 700L

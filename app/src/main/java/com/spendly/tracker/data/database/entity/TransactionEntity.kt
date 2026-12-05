@@ -5,6 +5,10 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.google.gson.annotations.SerializedName
+import com.spendly.tracker.domain.model.Beneficiary
+import com.spendly.tracker.domain.model.Recurrence
+import com.spendly.tracker.domain.model.SpendingFlexibility
+import com.spendly.tracker.domain.model.SpendingNature
 import java.math.BigDecimal
 import java.time.LocalDateTime
 
@@ -14,7 +18,8 @@ import java.time.LocalDateTime
         Index(value = ["transaction_hash"], unique = true),
         Index(value = ["linked_transaction_id"]),
         Index(value = ["prepaid_expense_id"]),
-        Index(value = ["refund_of_transaction_id"])
+        Index(value = ["refund_of_transaction_id"]),
+        Index(value = ["merchant_name", "date_time"])
     ]
 )
 data class TransactionEntity(
@@ -170,7 +175,33 @@ data class TransactionEntity(
      * must not touch the refund link while this is set.
      */
     @ColumnInfo(name = "refund_link_manually_edited", defaultValue = "0")
-    val refundLinkManuallyEdited: Boolean = false
+    val refundLinkManuallyEdited: Boolean = false,
+
+    /**
+     * User correction of the inferred spending nature. `null` means "use the
+     * inferred value"; a value (including UNKNOWN) is an explicit override.
+     */
+    @ColumnInfo(name = "spending_nature_override", defaultValue = "NULL")
+    val spendingNatureOverride: SpendingNature? = null,
+
+    /** User correction of the inferred flexibility. `null` means inferred. */
+    @ColumnInfo(name = "spending_flexibility_override", defaultValue = "NULL")
+    val spendingFlexibilityOverride: SpendingFlexibility? = null,
+
+    /** User correction of the inferred beneficiary. `null` means inferred. */
+    @ColumnInfo(name = "beneficiary_override", defaultValue = "NULL")
+    val beneficiaryOverride: Beneficiary? = null,
+
+    /** User correction of the inferred recurrence. `null` means inferred. */
+    @ColumnInfo(name = "recurrence_override", defaultValue = "NULL")
+    val recurrenceOverride: Recurrence? = null,
+
+    /**
+     * Optional user correction of the generic subcategory. Kept separate from
+     * tags so the brief can use a stable label without exposing free-form text.
+     */
+    @ColumnInfo(name = "subcategory_override", defaultValue = "NULL")
+    val subcategoryOverride: String? = null
 )
 
 /**

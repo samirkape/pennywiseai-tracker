@@ -15,7 +15,6 @@ import com.spendly.tracker.data.database.entity.ProfileEntity
 import com.spendly.tracker.data.database.entity.TransactionEntity
 import com.spendly.tracker.data.manager.InAppUpdateManager
 import com.spendly.tracker.data.manager.InAppReviewManager
-import com.spendly.tracker.data.manager.PremiumManager
 import com.spendly.tracker.data.currency.CurrencyConversionService
 import com.spendly.tracker.data.preferences.UserPreferencesRepository
 import com.spendly.tracker.presentation.common.buildProfileAccountKeys
@@ -39,6 +38,7 @@ import com.spendly.tracker.data.repository.SalaryMonthOverrideRepository
 import com.spendly.tracker.data.manager.SmsScanManager
 import com.spendly.tracker.data.repository.TransactionRepository
 import com.spendly.tracker.data.repository.CategoryRepository
+import com.spendly.tracker.domain.model.HomeTile
 import com.spendly.tracker.domain.usecase.ComputeInsightsUseCase
 import com.spendly.tracker.worker.OptimizedSmsReaderWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
@@ -63,11 +64,13 @@ import com.spendly.tracker.R
 import com.spendly.tracker.domain.service.SalaryPayPeriodDetector
 import com.spendly.tracker.utils.CurrencyFormatter
 import com.spendly.tracker.utils.DateRangeUtils
+import com.spendly.tracker.widget.WidgetRefresher
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
+import java.util.UUID
 import javax.inject.Inject
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -80,6 +83,7 @@ class HomeViewModel @Inject constructor(
     private val goalRepository: GoalRepository,
     private val loanRepository: LoanRepository,
     private val prepaidExpenseRepository: com.spendly.tracker.data.repository.PrepaidExpenseRepository,
+    private val plannedPurchaseRepository: com.spendly.tracker.data.repository.PlannedPurchaseRepository,
     private val llmRepository: LlmRepository,
     private val currencyConversionService: CurrencyConversionService,
     private val userPreferencesRepository: UserPreferencesRepository,
@@ -87,7 +91,6 @@ class HomeViewModel @Inject constructor(
     private val profileRepository: ProfileRepository,
     private val inAppUpdateManager: InAppUpdateManager,
     private val inAppReviewManager: InAppReviewManager,
-    private val premiumManager: PremiumManager,
     private val smsScanManager: SmsScanManager,
     private val categoryRepository: CategoryRepository,
     private val computeInsightsUseCase: ComputeInsightsUseCase,
@@ -101,7 +104,19 @@ class HomeViewModel @Inject constructor(
         private const val TAG = "BreakdownCalc"
     }
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
-    val isPremium: StateFlow<Boolean> = premiumManager.isPremium
+    val hasTransactionHistory: StateFlow<Boolean?> = transactionRepository.getRecentTransactions(limit = 1)
+        .map { it.isNotEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val openPurchaseCount: StateFlow<Int> = userPreferencesRepository.baseCurrency
+        .distinctUntilChanged()
+        .flatMapLatest(plannedPurchaseRepository::observeOpenCount)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    val hiddenHomeTiles: StateFlow<Set<HomeTile>> = userPreferencesRepository.hiddenHomeTiles
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    fun toggleHomeTile(tile: HomeTile) {
+        viewModelScope.launch { userPreferencesRepository.toggleHomeTile(tile) }
+    }
 
     /** Loans by id, used to label loan-linked rows ("Lent to …", "Repayment from …"). */
     val loansById: StateFlow<Map<Long, LoanEntity>> = loanRepository.getAllLoans()
@@ -126,6 +141,7 @@ class HomeViewModel @Inject constructor(
     // SMS scanning work progress tracking
     private val _smsScanWorkInfo = MutableStateFlow<WorkInfo?>(null)
     val smsScanWorkInfo: StateFlow<WorkInfo?> = _smsScanWorkInfo.asStateFlow()
+    private var scanProgressJob: Job? = null
 
     // Store per-currency rollups for the pay/calendar period (quick access when switching currencies)
     private var currentMonthRollupMap: Map<String, PeriodRollup> = emptyMap()
@@ -1667,9 +1683,8 @@ class HomeViewModel @Inject constructor(
      */
     fun autoScanIfNeeded() {
         if (!hasSmsReadPermission()) return
-        if (smsScanManager.scheduleIncrementalScan(replaceExisting = false)) {
-            _uiState.value = _uiState.value.copy(isScanning = true)
-            observeWorkProgress()
+        smsScanManager.scheduleIncrementalScan(replaceExisting = false) { workId ->
+            observeWorkProgress(workId, acceptExisting = true)
         }
     }
 
@@ -1679,41 +1694,37 @@ class HomeViewModel @Inject constructor(
      *                    This is useful when bank parsers have been updated and old transactions need to be re-parsed.
      *                    If false (default), performs an incremental scan for new messages only.
      */
-    fun scanSmsMessages(forceResync: Boolean = false) {
+    fun scanSmsMessages(forceResync: Boolean = false): Boolean =
         smsScanManager.scheduleIncrementalScan(
             forceResync = forceResync,
             replaceExisting = true,
-        )
-        _uiState.value = _uiState.value.copy(isScanning = true)
-        observeWorkProgress()
-    }
+        ) { workId -> observeWorkProgress(workId, acceptExisting = false) }
 
     private fun hasSmsReadPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) ==
             PackageManager.PERMISSION_GRANTED
 
-    private fun observeWorkProgress() {
-        val workManager = WorkManager.getInstance(context)
-
-        // Use getWorkInfosById for more direct observation
-        workManager.getWorkInfosByTagLiveData(OptimizedSmsReaderWorker.WORK_NAME).observeForever { workInfos ->
-            val currentWork = workInfos.firstOrNull { it.tags.contains(OptimizedSmsReaderWorker.WORK_NAME) }
-            if (currentWork != null) {
-                _smsScanWorkInfo.value = currentWork
-
-                // Update scanning state based on work state
-                when (currentWork.state) {
-                    WorkInfo.State.SUCCEEDED,
-                    WorkInfo.State.FAILED,
-                    WorkInfo.State.CANCELLED,
-                    WorkInfo.State.BLOCKED -> {
-                        _uiState.value = _uiState.value.copy(isScanning = false)
+    private fun observeWorkProgress(workId: UUID, acceptExisting: Boolean) {
+        scanProgressJob?.cancel()
+        _smsScanWorkInfo.value = null
+        _uiState.value = _uiState.value.copy(isScanning = true)
+        scanProgressJob = viewModelScope.launch {
+            val workManager = WorkManager.getInstance(context)
+            val progress = if (acceptExisting) {
+                // KEEP can retain an already-running scan instead of inserting the new request.
+                workManager.getWorkInfosForUniqueWorkFlow(OptimizedSmsReaderWorker.WORK_NAME)
+                    .map { work ->
+                        work.firstOrNull { it.id == workId }
+                            ?: work.firstOrNull { it.id == _smsScanWorkInfo.value?.id }
+                            ?: work.firstOrNull { !it.state.isFinished }
                     }
-                    else -> {
-                        // Still running or enqueued
-                        _uiState.value = _uiState.value.copy(isScanning = true)
-                    }
-                }
+            } else {
+                workManager.getWorkInfoByIdFlow(workId)
+            }
+            progress.filterNotNull().first { work ->
+                _smsScanWorkInfo.value = work
+                _uiState.value = _uiState.value.copy(isScanning = !work.state.isFinished)
+                work.state.isFinished
             }
         }
     }
@@ -1840,6 +1851,7 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             _deletedTransaction.value = transaction
             transactionRepository.deleteTransaction(transaction)
+            WidgetRefresher.refreshTransactionWidgets(context)
         }
     }
 
@@ -1849,6 +1861,7 @@ class HomeViewModel @Inject constructor(
                 transaction.id,
                 !transaction.isExcludedFromTracking,
             )
+            WidgetRefresher.refreshTransactionWidgets(context)
         }
     }
     
@@ -1856,6 +1869,7 @@ class HomeViewModel @Inject constructor(
         _deletedTransaction.value?.let { transaction ->
             viewModelScope.launch {
                 transactionRepository.undoDeleteTransaction(transaction)
+                WidgetRefresher.refreshTransactionWidgets(context)
                 _deletedTransaction.value = null
             }
         }
@@ -1864,6 +1878,7 @@ class HomeViewModel @Inject constructor(
     fun undoDeleteTransaction(transaction: TransactionEntity) {
         viewModelScope.launch {
             transactionRepository.undoDeleteTransaction(transaction)
+            WidgetRefresher.refreshTransactionWidgets(context)
         }
     }
     

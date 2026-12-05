@@ -200,8 +200,9 @@ fun ManageAccountsScreen(
                         SectionHeaderV2(title = "Bank Accounts")
                     }
 
-                    items(visibleRegularAccounts) { account ->
+                    items(visibleRegularAccounts, key = { it.bankName to it.accountLast4 }) { account ->
                         AccountItem(
+                            modifier = Modifier.animateItem(),
                             account = account,
                             linkedCards = uiState.linkedCards[account.accountLast4] ?: emptyList(),
                             isHidden = false,
@@ -243,8 +244,9 @@ fun ManageAccountsScreen(
                         SectionHeaderV2(title = "Unlinked Cards")
                     }
                     
-                    items(uiState.orphanedCards) { card ->
+                    items(uiState.orphanedCards, key = { it.id }) { card ->
                         OrphanedCardItem(
+                            modifier = Modifier.animateItem(),
                             card = card,
                             accounts = allRegularAccounts,
                             onLinkToAccount = { accountLast4 ->
@@ -264,8 +266,9 @@ fun ManageAccountsScreen(
                         SectionHeaderV2(title = "Credit Cards")
                     }
 
-                    items(visibleCreditCards) { card ->
+                    items(visibleCreditCards, key = { it.bankName to it.accountLast4 }) { card ->
                         CreditCardItem(
+                            modifier = Modifier.animateItem(),
                             card = card,
                             isHidden = false,
                             onToggleVisibility = {
@@ -343,8 +346,9 @@ fun ManageAccountsScreen(
 
                     if (showHiddenAccounts) {
                         // Hidden Bank Accounts
-                        items(hiddenRegularAccounts) { account ->
+                        items(hiddenRegularAccounts, key = { it.bankName to it.accountLast4 }) { account ->
                             AccountItem(
+                                modifier = Modifier.animateItem(),
                                 account = account,
                                 linkedCards = uiState.linkedCards[account.accountLast4] ?: emptyList(),
                                 isHidden = true,
@@ -379,8 +383,9 @@ fun ManageAccountsScreen(
                         }
 
                         // Hidden Credit Cards
-                        items(hiddenCreditCards) { card ->
+                        items(hiddenCreditCards, key = { it.bankName to it.accountLast4 }) { card ->
                             CreditCardItem(
+                                modifier = Modifier.animateItem(),
                                 card = card,
                                 isHidden = true,
                                 onToggleVisibility = {
@@ -529,6 +534,7 @@ fun ManageAccountsScreen(
 
 @Composable
 private fun CreditCardItem(
+    modifier: Modifier,
     card: com.spendly.tracker.data.database.entity.AccountBalanceEntity,
     isHidden: Boolean,
     onToggleVisibility: () -> Unit,
@@ -542,7 +548,7 @@ private fun CreditCardItem(
     val isManualAccount = card.sourceType == "MANUAL"
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = if (isHidden) {
                 MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f)
@@ -790,6 +796,7 @@ private fun StatementDayPickerDialog(
 
 @Composable
 private fun AccountItem(
+    modifier: Modifier,
     account: com.spendly.tracker.data.database.entity.AccountBalanceEntity,
     linkedCards: List<com.spendly.tracker.data.database.entity.CardEntity> = emptyList(),
     isHidden: Boolean,
@@ -803,7 +810,7 @@ private fun AccountItem(
 ) {
     val isManualAccount = account.sourceType == "MANUAL"
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = if (isHidden) {
                 MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f)
@@ -1296,6 +1303,7 @@ private fun UpdateCreditCardDialog(
 
 @Composable
 private fun OrphanedCardItem(
+    modifier: Modifier,
     card: com.spendly.tracker.data.database.entity.CardEntity,
     accounts: List<com.spendly.tracker.data.database.entity.AccountBalanceEntity>,
     onLinkToAccount: (String) -> Unit,
@@ -1305,7 +1313,7 @@ private fun OrphanedCardItem(
     var expandedSource by remember { mutableStateOf(false) }
     
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable { expandedSource = !expandedSource },
         colors = CardDefaults.cardColors(

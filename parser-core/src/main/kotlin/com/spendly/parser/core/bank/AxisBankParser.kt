@@ -124,6 +124,19 @@ class AxisBankParser : BaseIndianBankParser() {
             }
         }
 
+        // Credit card "Spent" transactions with merchant after "IST at"
+        // Format 3: "Spent INR 623 using Axis Bank Credit Card no. XX1234 on 24-10-26 17:31:29 IST at SWIGGY FOOD. Avl limit:"
+        val spentAtAfterIstPattern = Regex(
+            """\bIST\s+at\s+([^\n]+?)\.?\s*(?:\n|Avl\s+L(?:imit|mt)|$)""",
+            RegexOption.IGNORE_CASE
+        )
+        spentAtAfterIstPattern.find(message)?.let { match ->
+            val merchant = cleanMerchantName(match.groupValues[1].trim())
+            if (isValidMerchantName(merchant)) {
+                return merchant
+            }
+        }
+
         // Credit card "Spent" format with "at <merchant>." after the timestamp
         // Format: "Spent INR 557\nusing Axis Bank Credit Card no. XX1234 on 18-10-26 18:21:57 IST at\nMYNTRA DESI.\nAvl limit: INR 84721."
         val spentAtPattern = Regex(

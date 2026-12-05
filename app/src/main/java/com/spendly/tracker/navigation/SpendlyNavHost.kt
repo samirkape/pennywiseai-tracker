@@ -1,13 +1,9 @@
 package com.spendly.tracker.navigation
 
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
@@ -15,27 +11,46 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.withResumed
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.toRoute
+import com.spendly.tracker.R
 import com.spendly.tracker.ui.LocalNavAnimatedVisibilityScope
 import com.spendly.tracker.ui.LocalSharedTransitionScope
 import com.spendly.tracker.ui.MainScreen
+import com.spendly.tracker.ui.effects.LocalSavedTransactionId
+import com.spendly.tracker.ui.effects.pageEnter
+import com.spendly.tracker.ui.effects.pageExit
+import com.spendly.tracker.ui.effects.pageSlideOffset
 import com.spendly.tracker.ui.theme.Dimensions
 import com.spendly.tracker.core.Constants
 import com.spendly.tracker.ui.utils.adaptiveMaxWidth
+import com.spendly.tracker.ui.viewmodel.RulesViewModel
+import com.spendly.tracker.ui.viewmodel.RulesViewModel.EditorSaveState
 import com.spendly.tracker.ui.viewmodel.ThemeViewModel
+import kotlinx.coroutines.delay
 
 /**
  * Safe version of popBackStack that prevents rapid back presses from causing
@@ -45,6 +60,12 @@ fun NavHostController.safePopBackStack() {
     if (currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) {
         popBackStack()
     }
+}
+
+private const val NEW_RULE_ID = "new_rule_id"
+
+internal fun NavHostController.navigateToCreateSmartRule(transactionId: Long) {
+    navigate(CreateRule(sourceTransactionId = transactionId)) { launchSingleTop = true }
 }
 
 @Composable
@@ -61,9 +82,21 @@ fun SpendlyNavHost(
 ) {
     // Use a stable start destination
     val stableStartDestination = remember { startDestination }
+    val pageOffset = pageSlideOffset()
+    var savedTransactionId by remember { mutableStateOf<Long?>(null) }
+    val currentEntry by navController.currentBackStackEntryAsState()
+    LaunchedEffect(savedTransactionId, currentEntry) {
+        if (savedTransactionId != null && currentEntry?.destination?.hasRoute<TransactionDetail>() != true) {
+            delay(1_000)
+            savedTransactionId = null
+        }
+    }
 
     SharedTransitionLayout {
-    CompositionLocalProvider(LocalSharedTransitionScope provides this@SharedTransitionLayout) {
+    CompositionLocalProvider(
+        LocalSharedTransitionScope provides this@SharedTransitionLayout,
+        LocalSavedTransactionId provides savedTransactionId,
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -77,20 +110,10 @@ fun SpendlyNavHost(
             .adaptiveMaxWidth()
             .fillMaxWidth()
             .fillMaxHeight(),
-        enterTransition = {
-            fadeIn(tween(Dimensions.Animation.standard, easing = Dimensions.Easing.standard)) +
-                slideInVertically(
-                    animationSpec = tween(Dimensions.Animation.standard, easing = Dimensions.Easing.standard)
-                ) { it / 4 }
-        },
-        exitTransition = { fadeOut(tween(Dimensions.Animation.quick)) },
-        popEnterTransition = { fadeIn(tween(Dimensions.Animation.standard, easing = Dimensions.Easing.standard)) },
-        popExitTransition = {
-            fadeOut(tween(Dimensions.Animation.quick)) +
-                slideOutVertically(
-                    animationSpec = tween(Dimensions.Animation.quick, easing = Dimensions.Easing.standard)
-                ) { it / 4 }
-        }
+        enterTransition = { pageEnter(pageOffset) },
+        exitTransition = { pageExit(-pageOffset / 2) },
+        popEnterTransition = { pageEnter(-pageOffset / 2, Dimensions.Animation.quick) },
+        popExitTransition = { pageExit(pageOffset) },
     ) {
         composable<AppLock> {
             com.spendly.tracker.ui.screens.AppLockScreen(
@@ -112,12 +135,7 @@ fun SpendlyNavHost(
                 }
             )
         }
-        composable<Home>(
-            enterTransition = { fadeIn() },
-            exitTransition = { fadeOut() },
-            popEnterTransition = { fadeIn() },
-            popExitTransition = { fadeOut() }
-        ) { backStackEntry ->
+        composable<Home> { backStackEntry ->
             val homeArgs = backStackEntry.toRoute<Home>()
             CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this@composable) {
                 MainScreen(
@@ -140,8 +158,26 @@ fun SpendlyNavHost(
             }
         }
 
+        composable<MonthlyReport> {
+            com.spendly.tracker.presentation.report.MonthlyReportScreen(
+                onNavigateBack = { navController.safePopBackStack() },
+                onOpenCashFlow = { navController.navigate(ReportCashFlow) { launchSingleTop = true } },
+            )
+        }
+
+        composable<ReportCashFlow> { entry ->
+            val report = remember(entry) { navController.getBackStackEntry<MonthlyReport>() }
+            com.spendly.tracker.presentation.report.ReportCashFlowScreen(
+                viewModel = hiltViewModel(report),
+                onNavigateBack = { navController.safePopBackStack() },
+            )
+        }
+
         composable<Settings> {
             com.spendly.tracker.ui.screens.settings.SettingsScreen(
+                onNavigateToMonthlyReport = {
+                    navController.navigate(MonthlyReport) { launchSingleTop = true }
+                },
                 themeViewModel = themeViewModel,
                 onNavigateBack = {
                     navController.safePopBackStack()
@@ -182,19 +218,51 @@ fun SpendlyNavHost(
                     navController.safePopBackStack()
                 },
                 onAddSubscriptionClick = {
-                    navController.navigate(AddTransaction()) { launchSingleTop = true }
+                    navController.navigate(AddTransaction(initialTab = 1)) { launchSingleTop = true }
                 },
+                onAddPrepaidClick = {
+                    navController.navigate(AddTransaction(initialTab = 2)) { launchSingleTop = true }
+                },
+                onOpenPrepaidPlan = { navController.navigate(PrepaidPlan(it)) { launchSingleTop = true } }
             )
         }
 
         composable<PrepaidExpenses> {
-            com.spendly.tracker.presentation.prepaid.PrepaidExpensesScreen(
+            com.spendly.tracker.presentation.subscriptions.SubscriptionsScreen(
+                startOnPrepaid = true,
+                onAddSubscriptionClick = {
+                    navController.navigate(AddTransaction(initialTab = 1)) { launchSingleTop = true }
+                },
                 onAddPrepaidClick = {
                     navController.navigate(AddTransaction(initialTab = 2)) { launchSingleTop = true }
                 },
+                onOpenPrepaidPlan = { navController.navigate(PrepaidPlan(it)) { launchSingleTop = true } },
                 onNavigateBack = {
                     navController.safePopBackStack()
                 }
+            )
+        }
+
+        composable<PrepaidPlan> { entry ->
+            com.spendly.tracker.presentation.prepaid.PrepaidPlanScreen(
+                planId = entry.toRoute<PrepaidPlan>().planId,
+                onNavigateBack = { navController.safePopBackStack() },
+                onViewPayment = { paymentId ->
+                    val previous = navController.previousBackStackEntry
+                    if (previous?.destination?.hasRoute<TransactionDetail>() == true &&
+                        previous.toRoute<TransactionDetail>().transactionId == paymentId
+                    ) {
+                        navController.safePopBackStack()
+                    } else {
+                        navController.navigate(TransactionDetail(paymentId)) { launchSingleTop = true }
+                    }
+                },
+                onRecordRenewal = {
+                    navController.navigate(AddTransaction(initialTab = 2, renewPrepaidPlanId = it)) {
+                        launchSingleTop = true
+                    }
+                },
+                onOpenPlan = { navController.navigate(PrepaidPlan(it)) }
             )
         }
 
@@ -213,15 +281,14 @@ fun SpendlyNavHost(
         }
         
         composable<TransactionDetail>(
-            enterTransition = { fadeIn() },
-            exitTransition = { fadeOut() },
-            popEnterTransition = { fadeIn() },
-            popExitTransition = { fadeOut() }
+            enterTransition = { pageEnter(0) },
+            popExitTransition = { pageExit(0) },
         ) { backStackEntry ->
             val transactionDetail = backStackEntry.toRoute<TransactionDetail>()
             CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this@composable) {
                 com.spendly.tracker.presentation.transactions.TransactionDetailScreen(
                     transactionId = transactionDetail.transactionId,
+                    onSaved = { savedTransactionId = transactionDetail.transactionId },
                     onNavigateBack = {
                         onEditComplete()
                         navController.safePopBackStack()
@@ -243,6 +310,17 @@ fun SpendlyNavHost(
                         navController.navigate(MerchantDetail(merchant)) {
                             launchSingleTop = true
                         }
+                    },
+                    onCreateSmartRule = navController::navigateToCreateSmartRule,
+                    onOpenPrepaidPlan = { planId ->
+                        val previous = navController.previousBackStackEntry
+                        if (previous?.destination?.hasRoute<PrepaidPlan>() == true &&
+                            previous.toRoute<PrepaidPlan>().planId == planId
+                        ) {
+                            navController.safePopBackStack()
+                        } else {
+                            navController.navigate(PrepaidPlan(planId)) { launchSingleTop = true }
+                        }
                     }
                 )
             }
@@ -262,8 +340,7 @@ fun SpendlyNavHost(
         }
 
         composable<AddTransaction>(
-            // FAB morph: the entered screen scales up from the FAB press,
-            // and shrinks back on pop (design.md § Motion & Animation).
+            // Add opens with a scale and fade from the floating action button.
             enterTransition = {
                 fadeIn(tween(Dimensions.Animation.standard, easing = Dimensions.Easing.standard)) +
                     scaleIn(
@@ -279,8 +356,21 @@ fun SpendlyNavHost(
                     )
             },
         ) { backStackEntry ->
+            val route = backStackEntry.toRoute<AddTransaction>()
             com.spendly.tracker.presentation.add.AddScreen(
-                initialTab = backStackEntry.toRoute<AddTransaction>().initialTab,
+                initialTab = route.initialTab,
+                recordingPurchase = route.plannedPurchaseId.isNotEmpty(),
+                renewingPrepaid = route.renewPrepaidPlanId > 0,
+                onTransactionSaved = { id ->
+                    if (navController.currentBackStackEntry == backStackEntry) {
+                        savedTransactionId = id.takeIf { it > 0 }
+                        navController.popBackStack()
+                    }
+                },
+                onPrepaidSaved = { planId ->
+                    navController.safePopBackStack()
+                    if (route.initialTab == 2) navController.navigate(PrepaidPlan(planId))
+                },
                 onNavigateBack = {
                     navController.safePopBackStack()
                 }
@@ -324,8 +414,13 @@ fun SpendlyNavHost(
             )
         }
 
-        composable<Rules> {
+        composable<Rules> { backStackEntry ->
+            val newRuleId by backStackEntry.savedStateHandle
+                .getStateFlow<String?>(NEW_RULE_ID, null)
+                .collectAsStateWithLifecycle()
             com.spendly.tracker.ui.screens.rules.RulesScreen(
+                newRuleId = newRuleId,
+                onNewRuleOptionsDismissed = { backStackEntry.savedStateHandle[NEW_RULE_ID] = null },
                 onNavigateBack = {
                     navController.safePopBackStack()
                 },
@@ -370,7 +465,56 @@ fun SpendlyNavHost(
 
         composable<CreateRule> { backStackEntry ->
             val createRule = backStackEntry.toRoute<CreateRule>()
-            val rulesViewModel: com.spendly.tracker.ui.viewmodel.RulesViewModel = hiltViewModel()
+            val rulesViewModel: RulesViewModel = hiltViewModel()
+            val saveState by rulesViewModel.editorSaveState.collectAsStateWithLifecycle()
+            LaunchedEffect(saveState) {
+                val saved = saveState as? EditorSaveState.Saved ?: return@LaunchedEffect
+                backStackEntry.lifecycle.withResumed {
+                    if (navController.currentBackStackEntry != backStackEntry) return@withResumed
+
+                    val previous = navController.previousBackStackEntry
+                    when {
+                        createRule.ruleId != null -> navController.safePopBackStack()
+                        previous?.destination?.hasRoute<Rules>() == true -> {
+                            previous.savedStateHandle[NEW_RULE_ID] = saved.ruleId
+                            navController.safePopBackStack()
+                        }
+                        else -> {
+                            navController.navigate(Rules) {
+                                popUpTo<CreateRule> { inclusive = true }
+                            }
+                            navController.currentBackStackEntry?.savedStateHandle?.set(NEW_RULE_ID, saved.ruleId)
+                        }
+                    }
+                }
+            }
+
+            val sourceTransaction = createRule.sourceTransactionId?.let { transactionId ->
+                val sourceFlow = remember(rulesViewModel, transactionId) {
+                    rulesViewModel.ruleSourceTransaction(transactionId)
+                }
+                val sourceResult by sourceFlow.collectAsStateWithLifecycle(initialValue = null)
+                val result = sourceResult
+                if (result == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                    return@composable
+                }
+                result.getOrNull() ?: run {
+                    AlertDialog(
+                        onDismissRequest = { navController.safePopBackStack() },
+                        title = { Text(stringResource(R.string.create_smart_rule)) },
+                        text = { Text(stringResource(R.string.smart_rule_source_unavailable)) },
+                        confirmButton = {
+                            TextButton(onClick = { navController.safePopBackStack() }) {
+                                Text(stringResource(android.R.string.ok))
+                            }
+                        },
+                    )
+                    return@composable
+                }
+            }
 
             // Collect rules from the flow to find the existing rule
             val rules by rulesViewModel.rules.collectAsStateWithLifecycle()
@@ -382,11 +526,11 @@ fun SpendlyNavHost(
                 onNavigateBack = {
                     navController.safePopBackStack()
                 },
-                onSaveRule = { rule ->
-                    rulesViewModel.createRule(rule)
-                    navController.safePopBackStack()
-                },
-                existingRule = existingRule
+                onSaveRule = rulesViewModel::createRule,
+                existingRule = existingRule,
+                sourceTransaction = sourceTransaction,
+                isSaving = saveState == EditorSaveState.Saving || saveState is EditorSaveState.Saved,
+                showSaveError = saveState == EditorSaveState.Failed,
             )
         }
         
@@ -518,6 +662,7 @@ fun SpendlyNavHost(
                 initialPeriod = args.period,
                 initialCurrency = args.currency,
                 onNavigateBack = { navController.safePopBackStack() },
+                onCreateSmartRule = navController::navigateToCreateSmartRule,
                 onTransactionClick = { transactionId ->
                     navController.navigate(TransactionDetail(transactionId)) { launchSingleTop = true }
                 },
@@ -536,6 +681,7 @@ fun SpendlyNavHost(
                 initialMerchant = args.merchant,
                 initialPeriod = "ALL",
                 onNavigateBack = { navController.safePopBackStack() },
+                onCreateSmartRule = navController::navigateToCreateSmartRule,
                 onTransactionClick = { transactionId ->
                     navController.navigate(TransactionDetail(transactionId)) { launchSingleTop = true }
                 },
@@ -594,23 +740,13 @@ fun SpendlyNavHost(
         }
 
         if (Constants.Features.AI_CONNECTOR_ENABLED) {
-            composable<ConnectorSettings>(
-                enterTransition = { fadeIn(tween(300)) + slideInVertically { it / 4 } },
-                exitTransition = { fadeOut(tween(200)) },
-                popEnterTransition = { fadeIn(tween(300)) },
-                popExitTransition = { fadeOut(tween(200)) + slideOutVertically { it / 4 } }
-            ) {
+            composable<ConnectorSettings> {
                 com.spendly.tracker.ui.screens.connector.ConnectorSettingsScreen(
                     onNavigateBack = { navController.safePopBackStack() }
                 )
             }
 
-            composable<ConnectorAnalysis>(
-                enterTransition = { fadeIn(tween(300)) + slideInVertically { it / 4 } },
-                exitTransition = { fadeOut(tween(200)) },
-                popEnterTransition = { fadeIn(tween(300)) },
-                popExitTransition = { fadeOut(tween(200)) + slideOutVertically { it / 4 } }
-            ) {
+            composable<ConnectorAnalysis> {
                 com.spendly.tracker.ui.screens.connector.ConnectorAnalysisScreen(
                     onNavigateBack = { navController.safePopBackStack() },
                     onNavigateToConnectorSettings = {
@@ -651,6 +787,7 @@ fun SpendlyNavHost(
                 initialPeriodStartEpoch = args.startDateEpochDay,
                 initialPeriodEndEpoch = args.endDateEpochDay,
                 onNavigateBack = { navController.safePopBackStack() },
+                onCreateSmartRule = navController::navigateToCreateSmartRule,
                 onTransactionClick = { transactionId ->
                     navController.navigate(TransactionDetail(transactionId)) { launchSingleTop = true }
                 },
@@ -663,12 +800,7 @@ fun SpendlyNavHost(
             )
         }
 
-        composable<QuickCategorize>(
-            enterTransition = { fadeIn(tween(300)) + slideInVertically { it / 4 } },
-            exitTransition = { fadeOut(tween(200)) },
-            popEnterTransition = { fadeIn(tween(300)) },
-            popExitTransition = { fadeOut(tween(200)) + slideOutVertically { it / 4 } }
-        ) {
+        composable<QuickCategorize> {
             com.spendly.tracker.ui.screens.insights.QuickCategorizeScreen(
                 onBack = { navController.safePopBackStack() },
                 onReviewOlder = {

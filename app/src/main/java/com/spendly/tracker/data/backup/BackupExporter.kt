@@ -85,6 +85,12 @@ class BackupExporter @Inject constructor(
             goalContributions.addAll(database.goalContributionDao().getContributionsForGoalSync(goal.id))
         }
         val profiles = database.profileDao().getAllProfiles()
+        val subscriptionSuggestions = database.subscriptionSuggestionDao().getAllSuggestions()
+        val prepaidExpenses = database.prepaidExpenseDao().getAllPrepaidExpenses().first()
+        val prepaidAllocations = database.prepaidAllocationDao().getAllAllocations()
+        val plannedPurchases = database.plannedPurchaseDao().getAllPurchases()
+        val purchaseFunding = database.plannedPurchaseDao().getAllFunding()
+        val purchaseProtectedRates = database.plannedPurchaseDao().getAllProtectedRates()
 
         // Get preferences from repository
         val prefs = userPreferencesRepository.userPreferences.first()
@@ -151,6 +157,14 @@ class BackupExporter @Inject constructor(
         val exportedSalaryMonthOverrides = if (privacy == ExportPrivacy.FULL) salaryMonthOverrides else emptyList()
         val exportedLoans = if (privacy == ExportPrivacy.FULL) loans else emptyList()
         val exportedTransactionGroups = if (privacy == ExportPrivacy.FULL) transactionGroups else emptyList()
+        val exportedSubscriptionSuggestions =
+            if (privacy == ExportPrivacy.FULL) subscriptionSuggestions else emptyList()
+        val exportedPrepaidExpenses = if (privacy == ExportPrivacy.FULL) prepaidExpenses else emptyList()
+        val exportedPrepaidAllocations = if (privacy == ExportPrivacy.FULL) prepaidAllocations else emptyList()
+        val exportedPlannedPurchases = if (privacy == ExportPrivacy.FULL) plannedPurchases else emptyList()
+        val exportedPurchaseFunding = if (privacy == ExportPrivacy.FULL) purchaseFunding else emptyList()
+        val exportedPurchaseProtectedRates =
+            if (privacy == ExportPrivacy.FULL) purchaseProtectedRates else emptyList()
 
         return SpendlyBackup(
             metadata = BackupMetadata(
@@ -177,6 +191,12 @@ class BackupExporter @Inject constructor(
                     totalProfiles = profiles.size,
                     totalGoals = goals.size,
                     totalGoalContributions = goalContributions.size,
+                    totalSubscriptionSuggestions = exportedSubscriptionSuggestions.size,
+                    totalPrepaidExpenses = exportedPrepaidExpenses.size,
+                    totalPrepaidAllocations = exportedPrepaidAllocations.size,
+                    totalPlannedPurchases = exportedPlannedPurchases.size,
+                    totalPurchaseFunding = exportedPurchaseFunding.size,
+                    totalPurchaseProtectedRates = exportedPurchaseProtectedRates.size,
                     dateRange = dateRange
                 )
             ),
@@ -186,6 +206,12 @@ class BackupExporter @Inject constructor(
                 cards = cards,
                 accountBalances = accountBalances,
                 subscriptions = subscriptions,
+                subscriptionSuggestions = exportedSubscriptionSuggestions,
+                prepaidExpenses = exportedPrepaidExpenses,
+                prepaidAllocations = exportedPrepaidAllocations,
+                plannedPurchases = exportedPlannedPurchases,
+                purchaseFunding = exportedPurchaseFunding,
+                purchaseProtectedRates = exportedPurchaseProtectedRates,
                 merchantMappings = merchantMappings,
                 merchantAliases = merchantAliases,
                 unrecognizedSms = if (privacy == ExportPrivacy.FULL) unrecognizedSms else emptyList(),

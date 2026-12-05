@@ -1,11 +1,14 @@
 package com.spendly.tracker.ui.components.cards
 
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
@@ -18,17 +21,22 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import android.view.HapticFeedbackConstants
+import com.spendly.tracker.R
 import com.spendly.tracker.data.contacts.LocalMerchantDisplay
 import com.spendly.tracker.data.database.entity.ProfileEntity
 import com.spendly.tracker.data.database.entity.TransactionEntity
@@ -37,6 +45,7 @@ import com.spendly.tracker.data.database.entity.TransferKind
 import com.spendly.tracker.ui.LocalNavAnimatedVisibilityScope
 import com.spendly.tracker.ui.LocalSharedTransitionScope
 import com.spendly.tracker.ui.components.BrandIcon
+import com.spendly.tracker.ui.effects.LocalSavedTransactionId
 import com.spendly.tracker.ui.theme.*
 import com.spendly.tracker.utils.CurrencyFormatter
 import com.spendly.tracker.utils.formatAmount
@@ -70,8 +79,22 @@ fun TransactionItem(
      */
     loanLabel: String? = null,
     modifier: Modifier = Modifier,
+    onCreateSmartRule: ((Long) -> Unit)? = null,
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    var previousTransaction by remember(transaction.id) { mutableStateOf(transaction) }
+    var updateAlpha by remember(transaction.id) { mutableFloatStateOf(1f) }
+    val justSaved = LocalSavedTransactionId.current == transaction.id
+    LaunchedEffect(transaction, justSaved) {
+        val changed = transaction != previousTransaction
+        previousTransaction = transaction
+        if (changed || justSaved) {
+            animate(0.72f, 1f, animationSpec = tween(Dimensions.Animation.standard)) { alpha, _ ->
+                updateAlpha = alpha
+            }
+        }
+        updateAlpha = 1f
+    }
     val view = LocalView.current
     val isDark = isSystemInDarkTheme()
     val loanColor = if (isDark) loan_dark else loan_light
@@ -232,15 +255,25 @@ fun TransactionItem(
                         )
                     }
                 }
-                if (onExcludeToggle != null || onDelete != null) {
+                if (onExcludeToggle != null || onDelete != null || onCreateSmartRule != null) {
                     Box {
                         IconButton(onClick = { showMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = null)
+                            Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.transaction_options))
                         }
                         DropdownMenu(
                             expanded = showMenu,
                             onDismissRequest = { showMenu = false }
                         ) {
+                            onCreateSmartRule?.let { action ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.create_smart_rule)) },
+                                    leadingIcon = { Icon(Icons.Default.AutoAwesome, null) },
+                                    onClick = {
+                                        showMenu = false
+                                        action(transaction.id)
+                                    },
+                                )
+                            }
                             onExcludeToggle?.let { action ->
                                 DropdownMenuItem(
                                     text = {
@@ -276,5 +309,5 @@ fun TransactionItem(
     )
     }
 
-    RowContent(modifier)
+    RowContent(modifier.graphicsLayer { alpha = updateAlpha })
 }

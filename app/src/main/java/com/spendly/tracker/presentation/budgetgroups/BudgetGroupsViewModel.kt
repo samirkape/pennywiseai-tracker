@@ -13,6 +13,7 @@ import com.spendly.tracker.data.repository.BudgetGroupRepository
 import com.spendly.tracker.data.repository.BudgetGroupSpending
 import com.spendly.tracker.data.repository.BudgetGroupSpendingRaw
 import com.spendly.tracker.data.repository.BudgetOverallSummary
+import com.spendly.tracker.data.repository.BudgetPace
 import com.spendly.tracker.data.repository.countsTowardBudgetSpending
 import com.spendly.tracker.data.repository.SalaryMonthOverrideRepository
 import com.spendly.tracker.utils.DateRangeUtils
@@ -34,6 +35,8 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 
 data class BudgetTrendPoint(
@@ -115,88 +118,6 @@ class BudgetGroupsViewModel @Inject constructor(
                 userPreferencesRepository.unifiedCurrencyMode,
                 userPreferencesRepository.displayCurrency,
                 _selectedYearMonth,
-                userPreferencesRepository.useFinancialMonth,
-                userPreferencesRepository.monthStartDay,
-                userPreferencesRepository.useFixedBudgetPeriodEnd,
-                userPreferencesRepository.budgetPeriodEndDay,
-                salaryMonthOverrideRepository.overridesMap,
-                userPreferencesRepository.salaryDayAdjustment
-            ) { args ->
-                val baseCurrency = args[0] as String
-                val unifiedMode = args[1] as Boolean
-                val displayCurrency = args[2] as String
-                val yearMonth = args[3] as YearMonth
-                val useFinancial = args[4] as Boolean
-                val monthStartDay = args[5] as Int
-                val useFixedEnd = args[6] as Boolean
-                val endDom = args[7] as Int
-                @Suppress("UNCHECKED_CAST")
-                val overrides = args[8] as Map<String, Int>
-                val adjustment = args[9] as DateRangeUtils.SalaryDayAdjustment
-                data class Params(
-                    val baseCurrency: String,
-                    val unifiedMode: Boolean,
-                    val displayCurrency: String,
-                    val yearMonth: YearMonth,
-                    val useFinancial: Boolean,
-                    val monthStartDay: Int,
-                    val useFixedEnd: Boolean,
-                    val endDom: Int,
-                    val overrides: Map<String, Int>,
-                    val adjustment: DateRangeUtils.SalaryDayAdjustment
-                )
-                Params(
-                    baseCurrency,
-                    unifiedMode,
-                    displayCurrency,
-                    yearMonth,
-                    useFinancial,
-                    monthStartDay,
-                    useFixedEnd,
-                    endDom,
-                    overrides,
-                    adjustment
-                )
-            }.collect { params ->
-                val currency = if (params.unifiedMode) params.displayCurrency else params.baseCurrency
-                val isCurrentMonth = params.yearMonth == YearMonth.now()
-                val periodLabel = if (params.useFinancial) {
-                    val (start, end) = if (isCurrentMonth) {
-                        DateRangeUtils.calculateBudgetPeriodRange(
-                            LocalDate.now(),
-                            params.monthStartDay,
-                            params.useFixedEnd,
-                            params.endDom,
-                            params.overrides,
-                            params.adjustment
-                        )
-                    } else if (params.useFixedEnd) {
-                        DateRangeUtils.customDomPeriodStartingInMonth(params.yearMonth, params.monthStartDay, params.endDom)
-                    } else {
-                        DateRangeUtils.financialMonthRangeFor(params.yearMonth, params.monthStartDay, params.overrides, params.adjustment)
-                    }
-                    DateRangeUtils.formatDateRange(start, end)
-                } else {
-                    params.yearMonth.format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy"))
-                }
-                _uiState.value = _uiState.value.copy(
-                    currency = currency,
-                    baseCurrency = params.baseCurrency,
-                    isUnifiedMode = params.unifiedMode,
-                    selectedYear = params.yearMonth.year,
-                    selectedMonth = params.yearMonth.monthValue,
-                    useFinancialMonth = params.useFinancial,
-                    periodLabel = periodLabel
-                )
-            }
-        }
-
-        viewModelScope.launch {
-            combine(
-                userPreferencesRepository.baseCurrency,
-                userPreferencesRepository.unifiedCurrencyMode,
-                userPreferencesRepository.displayCurrency,
-                _selectedYearMonth,
                 userPreferencesRepository.monthStartDay,
                 userPreferencesRepository.useFinancialMonth,
                 userPreferencesRepository.useFixedBudgetPeriodEnd,
@@ -229,15 +150,13 @@ class BudgetGroupsViewModel @Inject constructor(
                 )
             }.flatMapLatest { params ->
                 val isCurrentMonth = params.yearMonth == YearMonth.now()
+                val (currentStart, currentEnd) = resolveSelectedRange(params)
                 val summaryFlow: Flow<BudgetOverallSummary> = if (params.useFinancial) {
-                    val (financialStart, financialEnd) = resolveSelectedRange(params)
-                    android.util.Log.d("PWDebug", "=== BudgetGroupsVM date range (financial) ===")
-                    android.util.Log.d("PWDebug", "start=$financialStart end=$financialEnd currency=${params.displayCurrency} monthStartDay=${params.monthStartDay}")
                     if (params.unifiedMode) {
-                        budgetGroupRepository.getGroupSpendingAllCurrencies(financialStart, financialEnd)
+                        budgetGroupRepository.getGroupSpendingAllCurrencies(currentStart, currentEnd)
                             .map { raw -> convertRawToSummary(raw, params.displayCurrency, params.baseCurrency) }
                     } else {
-                        budgetGroupRepository.getGroupSpending(financialStart, financialEnd, params.displayCurrency)
+                        budgetGroupRepository.getGroupSpending(currentStart, currentEnd, params.displayCurrency)
                     }
                 } else {
                     android.util.Log.d("PWDebug", "=== BudgetGroupsVM date range (calendar) ===")
@@ -252,19 +171,31 @@ class BudgetGroupsViewModel @Inject constructor(
                 summaryFlow.map { summary ->
                     // Trend ends at the selected period; its last point always mirrors the
                     // live summary so the chart and hero can never disagree.
-                    val (currentStart, currentEnd) = resolveSelectedRange(params)
-                    val trend = buildPastTrend(params) + BudgetTrendPoint(
+                    val trend = buildPastTrend(params, currentStart) + BudgetTrendPoint(
                         periodStart = currentStart,
                         periodEnd = currentEnd,
                         spent = summary.totalLimitSpent,
                         budget = summary.totalLimitBudget
                     )
-                    summary to trend
+                    Triple(params, summary, trend)
                 }
-            }.collect { (summary, trend) ->
+            }.collect { (params, summary, trend) ->
+                val selectedPeriod = trend.last()
+                val periodLabel = if (params.useFinancial) {
+                    DateRangeUtils.formatDateRange(selectedPeriod.periodStart, selectedPeriod.periodEnd)
+                } else {
+                    params.yearMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
+                }
                 _uiState.value = _uiState.value.copy(
                     summary = summary,
                     trend = trend,
+                    currency = params.displayCurrency,
+                    baseCurrency = params.baseCurrency,
+                    isUnifiedMode = params.unifiedMode,
+                    selectedYear = params.yearMonth.year,
+                    selectedMonth = params.yearMonth.monthValue,
+                    useFinancialMonth = params.useFinancial,
+                    periodLabel = periodLabel,
                     isLoading = false
                 )
             }
@@ -274,27 +205,18 @@ class BudgetGroupsViewModel @Inject constructor(
     /** Resolves the date range of the period currently selected in the UI. */
     private fun resolveSelectedRange(params: SpendingParams): Pair<LocalDate, LocalDate> {
         val yearMonth = params.yearMonth
-        val isCurrentMonth = yearMonth == YearMonth.now()
-        return if (params.useFinancial) {
-            when {
-                isCurrentMonth -> DateRangeUtils.calculateBudgetPeriodRange(
-                    LocalDate.now(),
-                    params.monthStartDay,
-                    params.useFixedEnd,
-                    params.endDom,
-                    params.overrides,
-                    params.adjustment
-                )
-                params.useFixedEnd -> DateRangeUtils.customDomPeriodStartingInMonth(
-                    yearMonth, params.monthStartDay, params.endDom
-                )
-                else -> DateRangeUtils.financialMonthRangeFor(
-                    yearMonth, params.monthStartDay, params.overrides, params.adjustment
-                )
-            }
-        } else {
-            yearMonth.atDay(1) to yearMonth.atEndOfMonth()
-        }
+        if (!params.useFinancial) return yearMonth.atDay(1) to yearMonth.atEndOfMonth()
+
+        val today = LocalDate.now()
+        return DateRangeUtils.budgetPeriodRangeForOffset(
+            today = today,
+            periodsBack = yearMonth.until(YearMonth.from(today), ChronoUnit.MONTHS),
+            startDay = params.monthStartDay,
+            useFixedEndDay = params.useFixedEnd,
+            fixedEndDayOfMonth = params.endDom,
+            overrides = params.overrides,
+            adjustment = params.adjustment
+        )
     }
 
     /**
@@ -302,11 +224,11 @@ class BudgetGroupsViewModel @Inject constructor(
      * oldest first. Historical periods resolve through month snapshots, so past budget
      * structure is preserved even after the user edits a bucket.
      */
-    private suspend fun buildPastTrend(params: SpendingParams): List<BudgetTrendPoint> {
+    private suspend fun buildPastTrend(params: SpendingParams, selectedPeriodStart: LocalDate): List<BudgetTrendPoint> {
         return try {
             val pastRanges = mutableListOf<Pair<LocalDate, LocalDate>>()
             if (params.useFinancial) {
-                var cursor = resolveSelectedRange(params).first.minusDays(1)
+                var cursor = selectedPeriodStart.minusDays(1)
                 repeat(TREND_PERIODS - 1) {
                     val range = DateRangeUtils.calculateBudgetPeriodRange(
                         cursor,
@@ -379,6 +301,7 @@ class BudgetGroupsViewModel @Inject constructor(
         // Spending only: investments are savings, not spending, so they never count
         // against budget limits.
         val categoryAmounts = mutableMapOf<String, BigDecimal>()
+        val spendingPace = BudgetPace(raw.periodStart, raw.daysInPeriod, raw.daysElapsed)
         raw.allTransactions.forEach { txWithSplits ->
             val tx = txWithSplits.transaction
             if (tx.countsTowardBudgetSpending()) {
@@ -387,53 +310,9 @@ class BudgetGroupsViewModel @Inject constructor(
                     val categoryName = category.ifEmpty { "Others" }
                     categoryAmounts[categoryName] =
                         (categoryAmounts[categoryName] ?: BigDecimal.ZERO) + converted
+                    spendingPace.recordSpending(tx.dateTime.toLocalDate(), categoryName, converted)
                 }
             }
-        }
-
-        // Pre-compute converted category amounts per transaction for pace chart
-        val yearMonth = _selectedYearMonth.value
-        val daysInMonth = yearMonth.lengthOfMonth()
-        val effectiveDays = raw.daysElapsed.coerceAtMost(daysInMonth)
-
-        data class ConvertedTxDay(val day: Int, val categoryAmounts: Map<String, Double>)
-        val convertedTxDays = raw.allTransactions.mapNotNull { txWithSplits ->
-            val tx = txWithSplits.transaction
-            if (tx.transactionType == com.spendly.tracker.data.database.entity.TransactionType.INCOME ||
-                tx.transactionType == com.spendly.tracker.data.database.entity.TransactionType.TRANSFER ||
-                tx.transactionType == com.spendly.tracker.data.database.entity.TransactionType.INVESTMENT ||
-                tx.loanId != null
-            ) return@mapNotNull null
-            val day = tx.dateTime.dayOfMonth.coerceIn(1, daysInMonth)
-            val catAmounts = txWithSplits.getAmountByCategory().mapValues { (_, amount) ->
-                currencyConversionService.convertAmount(amount, tx.currency, displayCurrency).toDouble()
-            }.mapKeys { (cat, _) -> cat.ifEmpty { "Others" } }
-            ConvertedTxDay(day, catAmounts)
-        }
-
-        fun buildGroupPaceUnified(
-            categoryNames: Set<String>?,
-            groupBudget: BigDecimal
-        ): Pair<List<Double>, List<Double>> {
-            if (effectiveDays < 1) return emptyList<Double>() to emptyList()
-            val dailyAmounts = DoubleArray(daysInMonth)
-            convertedTxDays.forEach { txDay ->
-                if (categoryNames == null) {
-                    dailyAmounts[txDay.day - 1] += txDay.categoryAmounts.values.sum()
-                } else {
-                    txDay.categoryAmounts.forEach { (cat, amount) ->
-                        if (cat in categoryNames) dailyAmounts[txDay.day - 1] += amount
-                    }
-                }
-            }
-            val cumulative = mutableListOf<Double>()
-            var running = 0.0
-            for (i in 0 until effectiveDays) { running += dailyAmounts[i]; cumulative.add(running) }
-            val pace = if (groupBudget > BigDecimal.ZERO) {
-                val dp = groupBudget.toDouble() / daysInMonth
-                (1..effectiveDays).map { it * dp }
-            } else emptyList()
-            return cumulative to pace
         }
 
         val groupSpendingList = raw.budgetsWithCategories.map { group ->
@@ -476,7 +355,7 @@ class BudgetGroupsViewModel @Inject constructor(
             } else BigDecimal.ZERO
 
             val catNames = if (isTrackingAll) null else group.categories.map { it.categoryName }.toSet()
-            val (cumSpending, budgetPace) = buildGroupPaceUnified(catNames, totalBudget)
+            val (cumSpending, budgetPace) = spendingPace.seriesFor(catNames, totalBudget)
 
             BudgetGroupSpending(
                 group = group,

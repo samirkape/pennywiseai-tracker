@@ -1,30 +1,41 @@
 package com.spendly.tracker.ui.screens.analytics
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Slider
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,25 +45,44 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.spendly.tracker.R
 import com.spendly.tracker.ui.components.cards.SpendlyCardV2
 import com.spendly.tracker.ui.theme.Spacing
 import com.spendly.tracker.utils.CurrencyFormatter
-import kotlinx.coroutines.delay
+import com.spendly.tracker.utils.DateRangeUtils
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.YearMonth
@@ -65,241 +95,182 @@ import kotlin.math.roundToInt
 
 private const val CUSTOM_MIN_MONTHS = 2
 private const val CUSTOM_MAX_MONTHS = 24
-private const val SLIDER_AUTO_HIDE_MS = 3500L
 private const val MAX_BARS_WITH_VALUE_LABELS = 8
 
-/**
- * Savings rate (share of income kept) for the last N months.
- * Bars above the zero line are surplus months, bars below are overspent months.
- * Tap a bar to see that month; tap again to return to the window total.
- */
 @Composable
 fun SavingsRateCard(
     summary: SavingsRateSummary,
     onWindowSelected: (Int) -> Unit,
-    /** Persisted month count for the Custom slider. */
     customMonths: Int,
     onCustomMonthsChanged: (Int) -> Unit,
-    /** Date-picked window; an end month of null means "Now". */
     onRangeSelected: (start: YearMonth, end: YearMonth?) -> Unit,
-    /** Forward-looking estimate for the next [projectionHorizon] months. */
     projection: SavingsProjection?,
     projectionHorizon: Int,
     onProjectionHorizonSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var customMode by rememberSaveable { mutableStateOf(summary.windowMonths !in SAVINGS_RATE_WINDOW_OPTIONS) }
-    var sliderVisible by rememberSaveable { mutableStateOf(false) }
-    // Bumped on every slider/chip interaction so the auto-hide countdown restarts.
-    var interactionTick by remember { mutableIntStateOf(0) }
-    var selectedIndex by rememberSaveable { mutableStateOf<Int?>(null) }
-    var pickingEdge by rememberSaveable { mutableStateOf<RangeEdge?>(null) }
-    // Remembered separately from the presets so returning to Custom restores the last custom choice.
-    var sliderValue by rememberSaveable {
-        mutableStateOf(summary.windowMonths.toFloat().coerceIn(CUSTOM_MIN_MONTHS.toFloat(), CUSTOM_MAX_MONTHS.toFloat()))
+    var periodMenuOpen by remember { mutableStateOf(false) }
+    var customPeriodOpen by rememberSaveable { mutableStateOf(false) }
+    val range = summary.customRange
+    var selectedMonthKey by rememberSaveable(summary.windowMonths, range?.startMonth, range?.endMonth) {
+        mutableStateOf<String?>(null)
     }
+    var monthMenuOpen by remember { mutableStateOf(false) }
+    var monthDetailsOpen by rememberSaveable(selectedMonthKey) { mutableStateOf(false) }
+    val selectedIndex = summary.months.indexOfFirst { it.month.toString() == selectedMonthKey }
+    val selected = summary.months.getOrNull(selectedIndex)
 
-    // A new window invalidates any tapped bar.
-    LaunchedEffect(summary.windowMonths) { selectedIndex = null }
-    // A window restored from storage that isn't a preset belongs to Custom.
-    LaunchedEffect(summary.windowMonths) {
-        if (summary.windowMonths !in SAVINGS_RATE_WINDOW_OPTIONS) {
-            customMode = true
-        }
-    }
-    LaunchedEffect(customMonths) {
-        sliderValue = customMonths.toFloat().coerceIn(CUSTOM_MIN_MONTHS.toFloat(), CUSTOM_MAX_MONTHS.toFloat())
-    }
-    // Keep the slider reachable while it is in use, then tuck it away.
-    LaunchedEffect(sliderVisible, interactionTick, pickingEdge) {
-        if (sliderVisible && pickingEdge == null) {
-            delay(SLIDER_AUTO_HIDE_MS)
-            sliderVisible = false
-        }
-    }
-
-    SpendlyCardV2(modifier = modifier.fillMaxWidth()) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(Spacing.md),
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                SAVINGS_RATE_WINDOW_OPTIONS.forEach { months ->
-                    SavingsChip(
-                        label = "${months}M",
-                        selected = !customMode && summary.windowMonths == months,
-                        onClick = {
-                            customMode = false
-                            sliderVisible = false
-                            onWindowSelected(months)
-                        },
-                    )
-                }
-                SavingsChip(
-                    label = if (customMode) {
-                        stringResource(
-                            R.string.savings_rate_custom_with_range,
-                            customRangeLabel(summary),
-                        )
-                    } else {
-                        stringResource(R.string.savings_rate_custom)
-                    },
-                    selected = customMode,
-                    onClick = {
-                        // Tapping an already-active Custom chip toggles the slider.
-                        sliderVisible = !(customMode && sliderVisible)
-                        interactionTick++
-                        customMode = true
-                        onWindowSelected(sliderValue.roundToInt())
-                    },
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+        SpendlyCardV2(modifier = Modifier.fillMaxWidth()) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    stringResource(R.string.savings_reporting_period),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.CenterVertically),
                 )
-            }
-
-            AnimatedVisibility(visible = customMode && sliderVisible) {
-                Column {
-                    Text(
-                        text = stringResource(
-                            R.string.savings_preview_last_months,
-                            sliderValue.roundToInt(),
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Slider(
-                        value = sliderValue,
-                        onValueChange = {
-                            val previous = sliderValue.roundToInt()
-                            sliderValue = it
-                            interactionTick++
-                            // Recalculate live as the slider crosses each month.
-                            if (it.roundToInt() != previous) {
-                                onWindowSelected(it.roundToInt())
-                                onCustomMonthsChanged(it.roundToInt())
-                            }
-                        },
-                        valueRange = CUSTOM_MIN_MONTHS.toFloat()..CUSTOM_MAX_MONTHS.toFloat(),
-                        steps = CUSTOM_MAX_MONTHS - CUSTOM_MIN_MONTHS - 1,
-                    )
-                    val range = summary.customRange
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-                        verticalAlignment = Alignment.CenterVertically,
+                Box(Modifier.align(Alignment.CenterVertically)) {
+                    TextButton(
+                        onClick = { periodMenuOpen = true },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        contentPadding = PaddingValues(horizontal = Spacing.xs),
                     ) {
-                        SavingsChip(
-                            label = stringResource(
-                                R.string.savings_rate_from,
-                                range?.startMonth?.let(::formatMonthYear)
-                                    ?: stringResource(R.string.savings_rate_pick_date),
-                            ),
-                            selected = range != null,
-                            onClick = { pickingEdge = RangeEdge.START; interactionTick++ },
+                        Text(savingsPeriodLabel(summary), modifier = Modifier.weight(1f, fill = false))
+                        Icon(
+                            Icons.Default.ExpandMore,
+                            contentDescription = stringResource(R.string.savings_period_choose),
+                            modifier = Modifier.size(18.dp),
                         )
-                        SavingsChip(
-                            label = stringResource(
-                                R.string.savings_rate_to,
-                                range?.endMonth?.let(::formatMonthYear)
-                                    ?: stringResource(R.string.savings_rate_now),
-                            ),
-                            selected = false,
-                            onClick = { pickingEdge = RangeEdge.END; interactionTick++ },
+                    }
+                    DropdownMenu(
+                        expanded = periodMenuOpen,
+                        onDismissRequest = { periodMenuOpen = false },
+                    ) {
+                        SAVINGS_RATE_WINDOW_OPTIONS.forEach { months ->
+                            SavingsPeriodOption(
+                                label = stringResource(R.string.savings_preview_last_months, months),
+                                isCurrent = range == null && summary.windowMonths == months,
+                                onSelect = {
+                                    periodMenuOpen = false
+                                    onWindowSelected(months)
+                                },
+                            )
+                        }
+                        SavingsPeriodOption(
+                            label = stringResource(R.string.savings_period_custom_title),
+                            isCurrent = range != null || summary.windowMonths !in SAVINGS_RATE_WINDOW_OPTIONS,
+                            onSelect = {
+                                periodMenuOpen = false
+                                customPeriodOpen = true
+                            },
                         )
                     }
                 }
             }
-
-            pickingEdge?.let { edge ->
-                val current = summary.customRange
-                val fallbackStart = YearMonth.now().minusMonths(summary.windowMonths.toLong() - 1)
-                SavingsDatePickerDialog(
-                    edge = edge,
-                    initial = when (edge) {
-                        RangeEdge.START -> (current?.startMonth ?: fallbackStart).atDay(1)
-                        RangeEdge.END -> current?.endMonth?.atEndOfMonth()
-                    },
-                    onDismiss = { pickingEdge = null },
-                    onNow = {
-                        pickingEdge = null
-                        customMode = true
-                        onRangeSelected(current?.startMonth ?: fallbackStart, null)
-                    },
-                    onConfirm = { date ->
-                        pickingEdge = null
-                        customMode = true
-                        val picked = YearMonth.from(date)
-                        val now = YearMonth.now()
-                        val start = current?.startMonth ?: fallbackStart
-                        val end = current?.endMonth
-                        when (edge) {
-                            RangeEdge.START -> {
-                                val newStart = picked.coerceAtMost(now.minusMonths(1))
-                                onRangeSelected(newStart, end?.takeIf { it > newStart })
-                            }
-                            RangeEdge.END -> {
-                                val newEnd = picked.coerceAtMost(now)
-                                if (newEnd >= now) onRangeSelected(start, null)
-                                else onRangeSelected(minOf(start, newEnd.minusMonths(1)), newEnd)
-                            }
-                        }
-                    },
-                )
-            }
-
+            SavingsHeadline(summary)
             if (!summary.hasData) {
+                Spacer(Modifier.height(Spacing.sm))
                 Text(
-                    text = stringResource(R.string.savings_rate_empty),
-                    style = MaterialTheme.typography.bodyMedium,
+                    stringResource(R.string.savings_rate_empty),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                return@Column
+            } else if (summary.months.any { it.ratePercent == null }) {
+                Spacer(Modifier.height(Spacing.sm))
+                Text(
+                    stringResource(R.string.savings_rate_income_months_only),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
+        }
 
-            val month = selectedIndex?.let { summary.months.getOrNull(it) }
-            SavingsHeadline(summary = summary, month = month)
+        if (summary.months.isNotEmpty()) {
+            SpendlyCardV2(modifier = Modifier.fillMaxWidth()) {
+                val average = summary.averagePercent
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                ) {
+                    Text(
+                        stringResource(R.string.savings_rate_monthly),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                    )
+                    if (average != null) {
+                        SavingsOverallLegend(average, Modifier.align(Alignment.CenterVertically))
+                    }
+                }
+                val showMonthButton = summary.months.size > 12
+                val chooseMonthLabel = stringResource(R.string.savings_rate_view_months)
+                Box {
+                    if (summary.hasData) {
+                        val chartLabel = stringResource(R.string.savings_rate_chart_label)
+                        SavingsRateChart(
+                            modifier = Modifier
+                                .semantics {
+                                    contentDescription = chartLabel
+                                    onClick(label = chooseMonthLabel) {
+                                        monthMenuOpen = true
+                                        true
+                                    }
+                                }
+                                .onKeyEvent { event ->
+                                    val openMonths = event.type == KeyEventType.KeyUp &&
+                                        event.key in listOf(Key.Enter, Key.DirectionCenter)
+                                    if (openMonths) monthMenuOpen = true
+                                    openMonths
+                                }
+                                .focusable(),
+                            months = summary.months,
+                            averagePercent = average,
+                            selectedIndex = selectedIndex.takeIf { it >= 0 },
+                            onSelect = { index ->
+                                selectedMonthKey = summary.months[index].month.toString().takeUnless { it == selectedMonthKey }
+                            },
+                        )
+                    } else {
+                        TextButton(onClick = { monthMenuOpen = true }) { Text(chooseMonthLabel) }
+                    }
+                    DropdownMenu(
+                        expanded = monthMenuOpen,
+                        onDismissRequest = { monthMenuOpen = false },
+                        modifier = Modifier.heightIn(max = 360.dp),
+                    ) {
+                        summary.months.asReversed().forEach { month ->
+                            DropdownMenuItem(
+                                text = { Text(savingsMonthLabel(month)) },
+                                onClick = {
+                                    selectedMonthKey = month.month.toString()
+                                    monthMenuOpen = false
+                                },
+                            )
+                        }
+                    }
+                }
 
-            SavingsRateChart(
-                months = summary.months,
-                averagePercent = summary.averagePercent,
-                selectedIndex = selectedIndex,
-                onSelect = { index -> selectedIndex = if (selectedIndex == index) null else index },
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-            ) {
-                val averageColor = MaterialTheme.colorScheme.tertiary
-                Canvas(Modifier.size(width = 16.dp, height = 2.dp)) {
-                    drawLine(
-                        color = averageColor,
-                        start = Offset(0f, size.height / 2f),
-                        end = Offset(size.width, size.height / 2f),
-                        strokeWidth = size.height,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f),
+                if (summary.hasData && showMonthButton) {
+                    TextButton(onClick = { monthMenuOpen = true }) { Text(chooseMonthLabel) }
+                } else if (summary.hasData && selected == null) {
+                    Text(
+                        stringResource(R.string.savings_rate_chart_hint),
+                        modifier = Modifier.padding(top = Spacing.xs),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Text(
-                    text = stringResource(R.string.savings_rate_overall),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = stringResource(
-                        if (summary.months.any { it.isCurrent }) {
-                            R.string.savings_rate_tap_bar_current
-                        } else {
-                            R.string.savings_rate_tap_bar
-                        }
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                )
+                if (selected != null) {
+                    Spacer(Modifier.height(Spacing.xs))
+                    SavingsMonthSummary(selected, onClick = { monthDetailsOpen = true })
+                }
             }
+        }
 
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-            )
-
+        SpendlyCardV2(modifier = Modifier.fillMaxWidth()) {
             SavingsProjectionFooter(
                 projection = projection,
                 horizon = projectionHorizon,
@@ -308,12 +279,267 @@ fun SavingsRateCard(
             )
         }
     }
+
+    if (monthDetailsOpen && selected != null) {
+        SavingsMonthDetailsSheet(summary, selected) { monthDetailsOpen = false }
+    }
+
+    if (customPeriodOpen) {
+        SavingsCustomPeriodDialog(
+            summary = summary,
+            customMonths = customMonths,
+            onDismiss = { customPeriodOpen = false },
+            onWindowSelected = onWindowSelected,
+            onCustomMonthsChanged = onCustomMonthsChanged,
+            onRangeSelected = onRangeSelected,
+        )
+    }
 }
 
-/**
- * Compact forward-looking strip: estimated savings rate for the next [horizon] months,
- * with an independent horizon selector. Updates with every new transaction.
- */
+@Composable
+private fun SavingsOverallLegend(rate: Float, modifier: Modifier = Modifier) {
+    val lineColor = MaterialTheme.colorScheme.tertiary
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+    ) {
+        Canvas(Modifier.size(width = 14.dp, height = 2.dp)) {
+            drawLine(
+                color = lineColor,
+                start = Offset(0f, size.height / 2f),
+                end = Offset(size.width, size.height / 2f),
+                strokeWidth = size.height,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f),
+            )
+        }
+        Text(
+            stringResource(R.string.savings_rate_overall_value, rate.roundToInt()),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun SavingsMonthSummary(month: MonthlySavingsRate, onClick: () -> Unit) {
+    val compactPeriod = if (month.isCalendarMonth()) {
+        formatMonthYear(month.month)
+    } else {
+        DateRangeUtils.formatDateRange(month.start, month.end)
+    }
+    val rate = month.ratePercent
+    val detailsLabel = stringResource(R.string.savings_rate_month_details)
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .clickable(role = Role.Button, onClickLabel = detailsLabel, onClick = onClick)
+            .padding(vertical = Spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(compactPeriod, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            if (month.isCurrent) {
+                Text(
+                    stringResource(R.string.savings_rate_in_progress_short),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Text(
+            text = when {
+                rate == null -> stringResource(R.string.savings_history_no_income)
+                rate < 0f -> stringResource(R.string.savings_history_overspent, abs(rate.roundToInt()))
+                else -> stringResource(R.string.savings_history_rate, rate.roundToInt())
+            },
+            modifier = Modifier.weight(1f),
+            textAlign = TextAlign.End,
+            style = MaterialTheme.typography.labelLarge,
+            color = rateColor(rate),
+        )
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SavingsMonthDetailsSheet(
+    summary: SavingsRateSummary,
+    month: MonthlySavingsRate,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            Text(savingsMonthLabel(month), style = MaterialTheme.typography.titleLarge)
+            if (!month.isCalendarMonth()) {
+                Text(
+                    DateRangeUtils.formatDateRange(month.start, month.end),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            SavingsHeadline(summary, month)
+        }
+    }
+}
+
+private fun MonthlySavingsRate.isCalendarMonth(): Boolean =
+    start == month.atDay(1) && end == month.atEndOfMonth()
+
+@Composable
+private fun SavingsPeriodOption(label: String, isCurrent: Boolean, onSelect: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label) },
+        onClick = onSelect,
+        modifier = Modifier.semantics { selected = isCurrent },
+        trailingIcon = if (isCurrent) { { Icon(Icons.Default.Check, contentDescription = null) } } else null,
+    )
+}
+
+@Composable
+internal fun savingsPeriodLabel(summary: SavingsRateSummary): String {
+    val range = summary.customRange
+    return if (range != null) {
+        val start = summary.months.firstOrNull()?.month ?: range.startMonth
+        val end = summary.months.lastOrNull()?.month ?: range.resolvedEnd()
+        val startLabel = if (start.year == end.year) {
+            start.month.getDisplayName(DateTextStyle.SHORT, Locale.getDefault())
+        } else {
+            formatMonthYear(start)
+        }
+        stringResource(R.string.savings_rate_period_dates, startLabel, formatMonthYear(end))
+    } else {
+        stringResource(R.string.savings_preview_last_months, summary.windowMonths)
+    }
+}
+
+@Composable
+private fun savingsMonthLabel(month: MonthlySavingsRate): String {
+    val label = formatMonthYear(month.month)
+    return if (month.isCurrent) stringResource(R.string.savings_rate_in_progress, label) else label
+}
+
+@Composable
+private fun SavingsCustomPeriodDialog(
+    summary: SavingsRateSummary,
+    customMonths: Int,
+    onDismiss: () -> Unit,
+    onWindowSelected: (Int) -> Unit,
+    onCustomMonthsChanged: (Int) -> Unit,
+    onRangeSelected: (YearMonth, YearMonth?) -> Unit,
+) {
+    val range = summary.customRange
+    val now = YearMonth.now()
+    var useDates by rememberSaveable {
+        mutableStateOf(range != null || summary.windowMonths in SAVINGS_RATE_WINDOW_OPTIONS)
+    }
+    var months by rememberSaveable {
+        mutableIntStateOf(customMonths.coerceIn(CUSTOM_MIN_MONTHS, CUSTOM_MAX_MONTHS))
+    }
+    var startKey by rememberSaveable {
+        mutableStateOf((range?.startMonth ?: now.minusMonths(summary.windowMonths.toLong() - 1)).toString())
+    }
+    var endKey by rememberSaveable { mutableStateOf(range?.endMonth?.toString()) }
+    var pickingEdge by rememberSaveable { mutableStateOf<RangeEdge?>(null) }
+    val start = YearMonth.parse(startKey)
+    val end = endKey?.let(YearMonth::parse)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.savings_period_custom_title)) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    FilterChip(
+                        selected = !useDates,
+                        onClick = { useDates = false },
+                        label = { Text(stringResource(R.string.savings_period_custom_months)) },
+                    )
+                    FilterChip(
+                        selected = useDates,
+                        onClick = { useDates = true },
+                        label = { Text(stringResource(R.string.savings_period_custom_dates)) },
+                    )
+                }
+                if (useDates) {
+                    OutlinedButton(onClick = { pickingEdge = RangeEdge.START }) {
+                        Text(stringResource(R.string.savings_rate_from, formatMonthYear(start)))
+                    }
+                    OutlinedButton(onClick = { pickingEdge = RangeEdge.END }) {
+                        Text(stringResource(
+                            R.string.savings_rate_to,
+                            end?.let(::formatMonthYear) ?: stringResource(R.string.savings_rate_now),
+                        ))
+                    }
+                } else {
+                    Text(stringResource(R.string.savings_preview_last_months, months))
+                    Slider(
+                        value = months.toFloat(),
+                        onValueChange = { months = it.roundToInt() },
+                        valueRange = CUSTOM_MIN_MONTHS.toFloat()..CUSTOM_MAX_MONTHS.toFloat(),
+                        steps = CUSTOM_MAX_MONTHS - CUSTOM_MIN_MONTHS - 1,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (useDates) {
+                    onRangeSelected(start, end)
+                } else {
+                    onCustomMonthsChanged(months)
+                    onWindowSelected(months)
+                }
+                onDismiss()
+            }) { Text(stringResource(R.string.savings_period_apply)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
+        },
+    )
+    pickingEdge?.let { edge ->
+        SavingsDatePickerDialog(
+            edge = edge,
+            initial = if (edge == RangeEdge.START) start.atDay(1) else end?.atDay(1),
+            onDismiss = { pickingEdge = null },
+            onNow = {
+                endKey = null
+                pickingEdge = null
+            },
+            onConfirm = { date ->
+                val picked = YearMonth.from(date)
+                when (edge) {
+                    RangeEdge.START -> {
+                        val newStart = picked.coerceAtMost(now.minusMonths(1))
+                        startKey = newStart.toString()
+                        endKey = end?.takeIf { it > newStart }?.toString()
+                    }
+                    RangeEdge.END -> {
+                        endKey = picked.takeIf { it < now }?.toString()
+                        if (picked < now) startKey = minOf(start, picked.minusMonths(1)).toString()
+                    }
+                }
+                pickingEdge = null
+            },
+        )
+    }
+}
+
 @Composable
 private fun SavingsProjectionFooter(
     projection: SavingsProjection?,
@@ -321,89 +547,114 @@ private fun SavingsProjectionFooter(
     currency: String,
     onHorizonSelected: (Int) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+    var detailsOpen by rememberSaveable { mutableStateOf(false) }
+    val detailsState = stringResource(
+        if (detailsOpen) R.string.savings_estimate_details_expanded else R.string.savings_estimate_details_collapsed,
+    )
+    val percent = projection?.projectedPercent
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics { stateDescription = detailsState }
+                .clickable(role = Role.Button) { detailsOpen = !detailsOpen },
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = projection?.range?.let { (start, end) ->
-                    stringResource(
-                        R.string.savings_rate_projected_range,
-                        projectionRangeLabel(start, end),
-                    )
-                } ?: stringResource(R.string.savings_rate_projected),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                SAVINGS_PROJECTION_HORIZON_OPTIONS.forEach { months ->
-                    SavingsChip(
-                        label = "${months}M",
-                        selected = horizon == months,
-                        onClick = { onHorizonSelected(months) },
-                    )
-                }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.savings_estimated_savings),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = stringResource(R.string.savings_rate_estimate_horizon, horizon),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
+            Icon(
+                imageVector = if (detailsOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
-        if (projection == null || !projection.hasData) {
+        if (percent == null) {
             Text(
                 text = stringResource(R.string.savings_rate_projection_empty),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            return@Column
+        } else {
+            Text(
+                text = stringResource(
+                    if (percent < 0f) R.string.savings_preview_overspent else R.string.savings_preview_saved,
+                    abs(percent.roundToInt()),
+                ),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = rateColor(percent),
+            )
         }
 
-        val percent = projection.projectedPercent
+        if (detailsOpen) {
+            if (projection != null) {
+                SavingsProjectionDetails(projection, currency)
+            }
+            Spacer(Modifier.height(Spacing.xs))
+            Text(
+                text = stringResource(R.string.savings_rate_projection_horizon),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                SAVINGS_PROJECTION_HORIZON_OPTIONS.forEach { months ->
+                    FilterChip(
+                        selected = horizon == months,
+                        onClick = { onHorizonSelected(months) },
+                        label = { Text(stringResource(R.string.savings_estimate_month_option, months)) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavingsProjectionDetails(projection: SavingsProjection, currency: String) {
+    projection.range?.let { (start, end) ->
         Text(
-            text = when {
-                percent == null -> stringResource(R.string.savings_rate_no_estimate)
-                percent < 0f -> stringResource(
-                    R.string.savings_preview_overspent,
-                    abs(percent.roundToInt()),
-                )
-                else -> stringResource(
-                    R.string.savings_preview_saved,
-                    percent.roundToInt(),
-                )
-            },
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = rateColor(percent),
-        )
-        val projectedSaved = CurrencyFormatter.formatCurrencyWhole(
-            projection.projectedSaved.abs(),
-            currency,
-        )
-        Text(
-            text = when {
-                projection.projectedSaved.signum() >= 0 && projection.basisMonths > 0 ->
-                    stringResource(
-                        R.string.savings_rate_projection_months,
-                        projectedSaved,
-                        projection.basisMonths,
-                    )
-                projection.projectedSaved.signum() >= 0 ->
-                    stringResource(R.string.savings_rate_projection_current, projectedSaved)
-                projection.basisMonths > 0 ->
-                    stringResource(
-                        R.string.savings_rate_projection_overspent_months,
-                        projectedSaved,
-                        projection.basisMonths,
-                    )
-                else ->
-                    stringResource(
-                        R.string.savings_rate_projection_overspent_current,
-                        projectedSaved,
-                    )
-            },
-            style = MaterialTheme.typography.labelSmall,
+            text = stringResource(R.string.savings_rate_projected_range, projectionRangeLabel(start, end)),
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+    if (projection.usesCurrentMonthPace && projection.basisMonths > 0) {
+        Text(
+            text = stringResource(R.string.savings_projection_includes_current),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    val amount = CurrencyFormatter.formatCurrencyWhole(projection.projectedSaved.abs(), currency)
+    val overspent = projection.projectedSaved.signum() < 0
+    val basisText = if (projection.basisMonths > 0) {
+        stringResource(
+            if (overspent) R.string.savings_rate_projection_overspent_months else R.string.savings_rate_projection_months,
+            amount,
+            projection.basisMonths,
+        )
+    } else {
+        stringResource(
+            if (overspent) R.string.savings_rate_projection_overspent_current else R.string.savings_rate_projection_current,
+            amount,
+        )
+    }
+    Text(
+        text = basisText,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 /** "Oct – Dec", or "Dec 26 – Feb 27" when the horizon crosses a year. */
@@ -479,126 +730,60 @@ private fun SavingsDatePickerDialog(
     }
 }
 
-/** Same pill styling as the Analytics period chips. */
 @Composable
-private fun SavingsChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 0.5.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-        ),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
-        )
-    }
-}
-
-@Composable
-private fun SavingsHeadline(summary: SavingsRateSummary, month: MonthlySavingsRate?) {
+private fun SavingsHeadline(summary: SavingsRateSummary, month: MonthlySavingsRate? = null) {
     val percent = if (month != null) month.ratePercent else summary.averagePercent
-    val income: BigDecimal
-    val spent: BigDecimal
-    if (month != null) {
-        income = month.income
-        spent = month.spent
-    } else {
-        income = summary.ratedMonths.fold(BigDecimal.ZERO) { acc, m -> acc + m.income }
-        spent = summary.ratedMonths.fold(BigDecimal.ZERO) { acc, m -> acc + m.spent }
-    }
+    val income = month?.income ?: summary.ratedMonths.sumOf { it.income }
+    val spent = month?.spent ?: summary.ratedMonths.sumOf { it.spent }
     val saved = income - spent
+    val emptyMonth = month != null && income.signum() == 0 && spent.signum() == 0
 
-    val caption = when {
-        month != null ->
-            month.month.month.getDisplayName(DateTextStyle.FULL, Locale.getDefault()) +
-                " " + month.month.year
-        summary.customRange != null -> stringResource(
-            R.string.savings_rate_headline_custom,
-            customRangeLabel(summary),
-        )
-        else -> stringResource(R.string.savings_rate_headline_overall, summary.windowMonths)
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = caption,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    val modifier = if (month != null) Modifier.semantics(mergeDescendants = true) {
+        liveRegion = LiveRegionMode.Polite
+    } else Modifier
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
         Text(
             text = when {
-                percent == null -> stringResource(R.string.savings_history_no_income)
-                percent < 0f -> stringResource(
-                    R.string.savings_history_overspent,
-                    abs(percent.roundToInt()),
-                )
-                else -> stringResource(
-                    R.string.savings_history_rate,
-                    percent.roundToInt(),
-                )
+                emptyMonth -> stringResource(R.string.savings_rate_no_activity)
+                month != null && percent == null -> stringResource(R.string.savings_rate_no_income)
+                percent == null -> stringResource(R.string.savings_rate_unavailable)
+                percent < 0f -> stringResource(R.string.savings_history_overspent, abs(percent.roundToInt()))
+                else -> stringResource(R.string.savings_history_rate, percent.roundToInt())
             },
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
             color = rateColor(percent),
         )
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .padding(horizontal = Spacing.md, vertical = Spacing.sm),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-    ) {
-        StatCell(
-            stringResource(R.string.savings_rate_stat_income),
-            CurrencyFormatter.formatCurrencyWhole(income, summary.currency),
-            Modifier.weight(1f),
-        )
-        StatCell(
-            stringResource(R.string.savings_rate_stat_spent),
-            CurrencyFormatter.formatCurrencyWhole(spent, summary.currency),
-            Modifier.weight(1f),
-        )
-        StatCell(
-            stringResource(
-                if (saved.signum() >= 0) {
-                    R.string.savings_rate_stat_saved
-                } else {
-                    R.string.savings_rate_stat_overspent
-                }
-            ),
-            CurrencyFormatter.formatCurrencyWhole(saved.abs(), summary.currency),
-            Modifier.weight(1f),
-        )
+        if (!emptyMonth && (month != null || summary.hasData)) {
+            StatCell(R.string.savings_rate_stat_income, income, summary.currency)
+            StatCell(R.string.savings_rate_stat_spent, spent, summary.currency)
+            StatCell(
+                if (saved.signum() >= 0) R.string.savings_rate_stat_saved else R.string.savings_rate_stat_overspent,
+                saved.abs(),
+                summary.currency,
+            )
+        }
     }
 }
 
 @Composable
-private fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+private fun StatCell(label: Int, value: BigDecimal, currency: String) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
+            text = stringResource(label),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
+            text = CurrencyFormatter.formatCurrencyWhole(value, currency),
+            modifier = Modifier.weight(1f),
+            textAlign = TextAlign.End,
+            style = MaterialTheme.typography.bodyMedium,
         )
     }
 }
@@ -609,6 +794,7 @@ private fun SavingsRateChart(
     averagePercent: Float?,
     selectedIndex: Int?,
     onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val textMeasurer = rememberTextMeasurer()
     val colors = MaterialTheme.colorScheme
@@ -627,16 +813,29 @@ private fun SavingsRateChart(
         progress.animateTo(1f, tween(500))
     }
 
-    val yAxisWidthDp = 40.dp
-    val xLabelHeightDp = 24.dp
-    val topPadDp = 16.dp
-    val bottomPadDp = 12.dp
+    val density = LocalDensity.current
+    val yLabelWidth = maxOf(
+        textMeasurer.measure("${axis.min.roundToInt()}%", labelStyle).size.width,
+        textMeasurer.measure("${axis.max.roundToInt()}%", labelStyle).size.width,
+    )
+    val labelHeight = textMeasurer.measure("100%", labelStyle).size.height
+    val currentLabel = if (months.any { it.isCurrent }) {
+        textMeasurer.measure(
+            stringResource(R.string.savings_rate_axis_so_far),
+            MaterialTheme.typography.labelSmall.copy(color = colors.primary),
+        )
+    } else null
+    val currentLabelHeight = with(density) { (currentLabel?.size?.height ?: 0).toDp() }
+    val yAxisWidthDp = with(density) { maxOf(40.dp, yLabelWidth.toDp() + 8.dp) }
+    val xLabelHeightDp = with(density) { labelHeight.toDp() + 8.dp } + currentLabelHeight
+    val topPadDp = with(density) { labelHeight.toDp() + 6.dp }
+    val bottomPadDp = with(density) { labelHeight.toDp() + 4.dp }
 
     Canvas(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .height(160.dp)
-            .pointerInput(months.size) {
+            .height(160.dp + currentLabelHeight)
+            .pointerInput(months, selectedIndex) {
                 detectTapGestures { offset ->
                     val left = yAxisWidthDp.toPx()
                     val width = size.width - left
@@ -712,10 +911,11 @@ private fun SavingsRateChart(
                     val outside = textMeasurer.measure("${rate.roundToInt()}%", valueStyle)
                     val outsideY = if (rate >= 0f) target - outside.size.height - 3.dp.toPx() else target + 3.dp.toPx()
                     // Keep the label clear of the average line by tucking it inside the bar.
-                    val hitsAverage = averagePercent != null && selectedIndex == null && rate >= 0f &&
+                    val hitsAverage = averagePercent != null && rate >= 0f &&
                         yFor(averagePercent.coerceIn(axis.min, axis.max)).let { it > outsideY - 2.dp.toPx() && it < outsideY + outside.size.height + 2.dp.toPx() }
                     if (hitsAverage && height > outside.size.height + 8.dp.toPx()) {
-                        val inside = textMeasurer.measure("${rate.roundToInt()}%", valueStyle.copy(color = colors.onPrimary))
+                        val insideColor = if (dimmed) colors.onSurface else colors.onPrimary
+                        val inside = textMeasurer.measure("${rate.roundToInt()}%", valueStyle.copy(color = insideColor))
                         drawText(inside, topLeft = Offset(centerX - inside.size.width / 2f, target + 4.dp.toPx()))
                     } else {
                         drawText(outside, topLeft = Offset(centerX - outside.size.width / 2f, outsideY))
@@ -731,16 +931,20 @@ private fun SavingsRateChart(
                 )
             }
 
-            if (index % labelStep == 0 || index == months.lastIndex) {
+            if (index % labelStep == 0 || index == months.lastIndex || m.isCurrent) {
                 val text = textMeasurer.measure(xLabel(m, months.size), labelStyle)
-                drawText(
-                    text,
-                    topLeft = Offset(centerX - text.size.width / 2f, size.height - xLabelHeightDp.toPx() + 4.dp.toPx()),
-                )
+                val labelTop = size.height - xLabelHeightDp.toPx() + 4.dp.toPx()
+                val labelX = (centerX - text.size.width / 2f).coerceIn(0f, (size.width - text.size.width).coerceAtLeast(0f))
+                drawText(text, topLeft = Offset(labelX, labelTop))
+                if (m.isCurrent && currentLabel != null) {
+                    val noteX = (centerX - currentLabel.size.width / 2f)
+                        .coerceIn(0f, (size.width - currentLabel.size.width).coerceAtLeast(0f))
+                    drawText(currentLabel, topLeft = Offset(noteX, labelTop + text.size.height))
+                }
             }
         }
 
-        if (averagePercent != null && selectedIndex == null) {
+        if (averagePercent != null) {
             val avgY = yFor(averagePercent.coerceIn(axis.min, axis.max))
             drawLine(
                 color = averageColor,
@@ -775,8 +979,7 @@ private fun rateAxis(months: List<MonthlySavingsRate>): RateAxis {
 
 private fun xLabel(m: MonthlySavingsRate, total: Int): String {
     val name = m.month.month.getDisplayName(DateTextStyle.SHORT, Locale.getDefault())
-    val withYear = if (total > 12) "$name ${m.month.year % 100}" else name
-    return if (m.isCurrent) "$withYear*" else withYear
+    return if (total > 12) "$name ${m.month.year % 100}" else name
 }
 
 @Composable
@@ -784,13 +987,4 @@ private fun rateColor(percent: Float?): Color = when {
     percent == null -> MaterialTheme.colorScheme.onSurfaceVariant
     percent < 0f -> MaterialTheme.colorScheme.error
     else -> MaterialTheme.colorScheme.primary
-}
-
-/** "Apr – Oct", or "Oct 24 – Mar 25" when the window spans years; falls back to the month count. */
-private fun customRangeLabel(summary: SavingsRateSummary): String {
-    val first = summary.months.minOfOrNull { it.month } ?: return "${summary.windowMonths}M"
-    val last = summary.months.maxOf { it.month }
-    val pattern = if (first.year == last.year) "MMM" else "MMM yy"
-    val fmt = java.time.format.DateTimeFormatter.ofPattern(pattern, Locale.getDefault())
-    return "${first.format(fmt)} – ${last.format(fmt)}"
 }

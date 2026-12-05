@@ -34,7 +34,8 @@ object CurrencyFormatter {
         "THB" to "฿",
         "MYR" to "RM",
         "KWD" to "KD",
-        "KRW" to "₩"
+        "KRW" to "₩",
+        "IDR" to "Rp"
     )
 
     /**
@@ -58,7 +59,8 @@ object CurrencyFormatter {
         "THB" to Locale.Builder().setLanguage("th").setRegion("TH").build(),
         "MYR" to Locale.Builder().setLanguage("ms").setRegion("MY").build(),
         "KWD" to Locale.Builder().setLanguage("en").setRegion("KW").build(),
-        "KRW" to Locale.KOREA
+        "KRW" to Locale.KOREA,
+        "IDR" to Locale.Builder().setLanguage("id").setRegion("ID").build()
     )
 
     /**

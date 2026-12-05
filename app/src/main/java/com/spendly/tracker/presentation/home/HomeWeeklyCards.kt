@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,7 +35,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -46,12 +46,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.spendly.tracker.ui.components.cards.SpendlyCardV2
 import com.spendly.tracker.ui.theme.Spacing
-import com.spendly.tracker.ui.theme.spendAmber
-import com.spendly.tracker.ui.theme.spendGreen
-import com.spendly.tracker.ui.theme.spendGreenBg
-import com.spendly.tracker.ui.theme.spendRed
-import com.spendly.tracker.ui.theme.spendRedBg
-import com.spendly.tracker.ui.theme.textMuted
+import com.spendly.tracker.ui.theme.SpendlyBadgeTokens
+import com.spendly.tracker.ui.theme.rememberBadgeColors
 import com.spendly.tracker.utils.CurrencyFormatter
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -81,55 +77,53 @@ fun HomeThisWeekCard(
     val isHigher = delta > BigDecimal.ZERO
 
     SpendlyCardV2(modifier = modifier, onClick = onClick) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 text = "THIS WEEK",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.textMuted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 12.dp),
                 letterSpacing = 0.66.sp
             )
             Text(
                 text = weekLabel,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.textMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
         Spacer(modifier = Modifier.height(Spacing.sm))
 
-        Row(
-            verticalAlignment = Alignment.Bottom,
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
         ) {
             Text(
                 text = CurrencyFormatter.formatCurrency(thisWeekSpend, currency),
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface
             )
             if (lastWeekSpend > BigDecimal.ZERO && delta.abs() > BigDecimal.ZERO) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(bottom = 4.dp)
+                    modifier = Modifier.align(Alignment.CenterVertically),
                 ) {
                     Icon(
                         imageVector = if (isHigher) Icons.Outlined.TrendingUp else Icons.Outlined.TrendingDown,
                         contentDescription = null,
                         modifier = Modifier.size(14.dp),
-                        tint = if (isHigher) MaterialTheme.colorScheme.spendRed
-                               else MaterialTheme.colorScheme.spendGreen
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.width(2.dp))
                     Text(
                         text = "${CurrencyFormatter.formatCurrency(delta.abs(), currency)} ${if (isHigher) "more" else "less"}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Medium,
-                        color = if (isHigher) MaterialTheme.colorScheme.spendRed
-                                else MaterialTheme.colorScheme.spendGreen
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -138,8 +132,8 @@ fun HomeThisWeekCard(
         if (lastWeekSpend > BigDecimal.ZERO) {
             Text(
                 text = "vs ${CurrencyFormatter.formatCurrency(lastWeekSpend, currency)} last week",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.textMuted,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp)
             )
         }
@@ -192,23 +186,24 @@ fun HomeLast7DaysCard(
     } else null
 
     val neutralBarColor = MaterialTheme.colorScheme.onSurface
-    val accentColor = MaterialTheme.colorScheme.spendAmber
-    val onAccentColor = if (accentColor.luminance() > 0.5f) Color(0xFF1A1A18) else Color.White
-    val mutedColor = MaterialTheme.colorScheme.textMuted
-    val avgLineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+    val accentColor = MaterialTheme.colorScheme.primary
+    val onAccentColor = MaterialTheme.colorScheme.onPrimary
+    val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val chartOutline = MaterialTheme.colorScheme.outline
     val tooltipBg = MaterialTheme.colorScheme.inverseSurface
     val tooltipFg = MaterialTheme.colorScheme.inverseOnSurface
 
     SpendlyCardV2(modifier = modifier, onClick = onClick) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 text = "LAST 7 DAYS",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.textMuted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterVertically).padding(end = 12.dp),
                 letterSpacing = 0.66.sp
             )
             if (showDelta) {
@@ -225,7 +220,7 @@ fun HomeLast7DaysCard(
 
         Text(
             text = CurrencyFormatter.formatCurrencyWhole(total, currency),
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -233,8 +228,8 @@ fun HomeLast7DaysCard(
         if (showDelta) {
             Text(
                 text = "vs ${CurrencyFormatter.formatCurrencyWhole(previous7DaysTotal, currency)} previous 7 days",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.textMuted,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp)
             )
         }
@@ -250,7 +245,7 @@ fun HomeLast7DaysCard(
             accentColor = accentColor,
             onAccentColor = onAccentColor,
             mutedColor = mutedColor,
-            avgLineColor = avgLineColor,
+            chartOutline = chartOutline,
             tooltipBg = tooltipBg,
             tooltipFg = tooltipFg,
             modifier = Modifier.fillMaxWidth()
@@ -266,10 +261,11 @@ private fun DeltaChip(
     isHigher: Boolean,
     currency: String
 ) {
-    val fg = if (isHigher) MaterialTheme.colorScheme.spendRed
-             else MaterialTheme.colorScheme.spendGreen
-    val bg = if (isHigher) MaterialTheme.colorScheme.spendRedBg
-             else MaterialTheme.colorScheme.spendGreenBg
+    val (bg, fg) = if (isHigher) {
+        MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        rememberBadgeColors(SpendlyBadgeTokens.finance)
+    }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -290,7 +286,7 @@ private fun DeltaChip(
                 percent?.let { append(" · $it%") }
                 append(if (isHigher) " more" else " less")
             },
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.Medium,
             color = fg
         )
@@ -317,7 +313,7 @@ private fun SpendingBarChart(
     accentColor: Color,
     onAccentColor: Color,
     mutedColor: Color,
-    avgLineColor: Color,
+    chartOutline: Color,
     tooltipBg: Color,
     tooltipFg: Color,
     modifier: Modifier = Modifier
@@ -411,7 +407,7 @@ private fun SpendingBarChart(
                     )
                     if (barH > 1.dp.toPx()) {
                         drawRoundRect(
-                            color = neutralColor.copy(alpha = 0.55f),
+                            color = chartOutline,
                             topLeft = Offset(x, yTop),
                             size = Size(barWidth, barH),
                             cornerRadius = cornerR,
@@ -424,8 +420,8 @@ private fun SpendingBarChart(
                 } else {
                     val barColor = when {
                         i == maxIndex && amt > 0f -> accentColor
-                        selectedIndex == i -> neutralColor.copy(alpha = 0.45f)
-                        else -> neutralColor.copy(alpha = 0.22f)
+                        selectedIndex == i -> neutralColor
+                        else -> chartOutline
                     }
                     drawRoundRect(
                         color = barColor,
@@ -440,7 +436,7 @@ private fun SpendingBarChart(
             if (avgAmount > 0f) {
                 val avgY = chartTop + chartH * (1f - avgAmount / scaleMax)
                 drawLine(
-                    color = avgLineColor,
+                    color = chartOutline,
                     start = Offset(0f, avgY),
                     end = Offset(w, avgY),
                     strokeWidth = 1.dp.toPx(),

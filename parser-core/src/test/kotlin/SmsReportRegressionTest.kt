@@ -77,6 +77,15 @@ class SmsReportRegressionTest {
                 )
             ),
 
+            SimpleTestCase(
+                description = "SBI NEFT beneficiary-credit confirmation is not income",
+                bankName = "State Bank of India",
+                sender = "JM-SBIPSG-S",
+                currency = "INR",
+                message = "Dear Customer, Your NEFT of Rs 1,000.00 with UTR SBIN000000000000 DTD 01/01/2026 credited to Beneficiary AC NO. XX1111 at BKID0000000 on 01/01/2026 at 10:00 AM.-SBI",
+                shouldParse = false
+            ),
+
             // --- Wrong figure / wrong direction ------------------------------
             SimpleTestCase(
                 description = "ICICI sub-unit foreign amount: USD .28, not the INR available limit",
@@ -162,6 +171,29 @@ class SmsReportRegressionTest {
                     reference = "IDFB0000A0000000",
                     accountLast4 = "1111"
                 )
+            ),
+            SimpleTestCase(
+                description = "A name containing \"otp\" or \"asba\" is not an OTP or ASBA message",
+                bankName = "Kotak Bank",
+                sender = "VM-KOTAKB-S",
+                currency = "INR",
+                message = "Rs. 5000 credited to your Kotak Bank a/c XX1111 via NEFT from beneficiary SHOTPUT CASBAH TRADERS. UTR Ref. HDFCH00000000000",
+                expected = ExpectedTransaction(
+                    amount = BigDecimal("5000"),
+                    currency = "INR",
+                    type = TransactionType.INCOME,
+                    merchant = "SHOTPUT CASBAH TRADERS",
+                    reference = "HDFCH00000000000",
+                    accountLast4 = "1111"
+                )
+            ),
+            SimpleTestCase(
+                description = "An OTP glued to its code (OTP123456) is still an OTP message",
+                bankName = "Kotak Bank",
+                sender = "VM-KOTAKB-S",
+                currency = "INR",
+                message = "OTP123456 to confirm Rs. 5000 debited from your Kotak Bank a/c XX1111. Do not share it with anyone.",
+                shouldParse = false
             )
         )
 

@@ -7,6 +7,8 @@
         <include domain="database" path="spendly_database-shm"/>
         <!-- User preferences -->
         <include domain="sharedpref" path="."/>
+        <exclude domain="sharedpref" path="premium_prefs.xml"/>
+        <exclude domain="sharedpref" path="monthly_report.xml"/>
     </cloud-backup>
     <device-transfer>
         <!-- Room database (main file + WAL journal) -->
@@ -15,5 +17,7 @@
         <include domain="database" path="spendly_database-shm"/>
         <!-- User preferences -->
         <include domain="sharedpref" path="."/>
+        <exclude domain="sharedpref" path="premium_prefs.xml"/>
+        <exclude domain="sharedpref" path="monthly_report.xml"/>
     </device-transfer>
 </data-extraction-rules>

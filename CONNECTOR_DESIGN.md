@@ -101,9 +101,20 @@ The only thing that ever leaves the device is the **aggregate brief** rendered b
 * period, currency, total spend/income, transaction counts, average per day, savings rate
 * spend per category (share % and count), top merchants, monthly trend
 * recurring merchants, largest single spendings, spend per weekday, spend per tag
+* four independent classification dimensions per row and per category: spending nature
+  (essential, lifestyle, obligation, investment, unknown), flexibility (non-discretionary,
+  semi-discretionary, discretionary, unknown), beneficiary (self, spouse, child, parents,
+  household, social, unknown) and recurrence (recurring, one-off, unknown). Irregular spending
+  is `recurrence=one_off`, so an essential hospital bill can be essential and one-off at once.
 
 Deliberately **never** included: descriptions, SMS bodies, account numbers, bank names,
 balances, reference ids. The builder only reads amount, merchant, category, type, date and tags.
+
+User corrections of the four dimensions are persisted **on the device** on the transaction
+row (nullable override columns, database v68). When an override is present it wins field by
+field; when it is null the classifier's suggestion is used. Clearing the overrides returns the
+row to inference. Only the resolved generic labels enter the brief — never the user's tags,
+SMS bodies or descriptions.
 
 The API key is encrypted with an AES-GCM key held in the **Android Keystore**
 (`SecureKeyStore`) and stored as ciphertext in private SharedPreferences. It is sent only to the

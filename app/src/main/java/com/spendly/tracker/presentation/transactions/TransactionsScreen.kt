@@ -1,6 +1,8 @@
 package com.spendly.tracker.presentation.transactions
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -16,13 +18,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.verticalScroll
 import com.spendly.tracker.ui.effects.overScrollVertical
 import com.spendly.tracker.ui.effects.rememberOverscrollFlingBehavior
 import com.spendly.tracker.ui.effects.rememberReducedMotion
-import com.spendly.tracker.ui.effects.staggeredIntro
 import com.spendly.tracker.ui.theme.Dimensions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,7 +55,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.spendly.tracker.data.database.entity.AccountBalanceEntity
 import com.spendly.tracker.data.database.entity.CategoryEntity
@@ -103,6 +103,7 @@ fun TransactionsScreen(
     viewModel: TransactionsViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit = {},
     onTransactionClick: (Long) -> Unit = {},
+    onCreateSmartRule: ((Long) -> Unit)? = null,
     onAddTransactionClick: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {}
 ) {
@@ -189,17 +190,19 @@ fun TransactionsScreen(
         LazyListState()
     }
 
-    // Staggered row intro plays once per visit; after it completes rows render
-    // statically so scrolling never re-triggers the animation. Skipped entirely
-    // when the user has disabled system animations.
     val reducedMotion = rememberReducedMotion()
-    var staggerDone by remember { mutableStateOf(reducedMotion) }
-    val staggerEnabled = !staggerDone
-    LaunchedEffect(Unit) {
-        if (!staggerDone) {
-            delay(6 * 60L + Dimensions.Animation.standard)
-            staggerDone = true
+    var resultsAlpha by remember { mutableFloatStateOf(1f) }
+    var shownResultSet by remember { mutableLongStateOf(uiState.resultSetVersion) }
+    LaunchedEffect(uiState.resultSetVersion, reducedMotion) {
+        if (shownResultSet != uiState.resultSetVersion) {
+            shownResultSet = uiState.resultSetVersion
+            if (!reducedMotion) {
+                animate(0.55f, 1f, animationSpec = tween(Dimensions.Animation.quick)) { alpha, _ ->
+                    resultsAlpha = alpha
+                }
+            }
         }
+        resultsAlpha = 1f
     }
 
     // Cache expensive operations
@@ -335,7 +338,7 @@ fun TransactionsScreen(
     val hazeState = remember { HazeState() }
 
     Scaffold(
-        modifier = modifier.nestedScroll(scrollBehaviorLarge.nestedScrollConnection),
+        modifier = modifier.imePadding().nestedScroll(scrollBehaviorLarge.nestedScrollConnection),
         containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
@@ -432,8 +435,10 @@ fun TransactionsScreen(
         // clause chips + "+ field" launchers
         AnimatedVisibility(
             visible = showSearchAssistant,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
+            enter = expandVertically(tween(Dimensions.Animation.quick), expandFrom = Alignment.Top) +
+                fadeIn(tween(Dimensions.Animation.quick)),
+            exit = shrinkVertically(tween(Dimensions.Animation.quick), shrinkTowards = Alignment.Top) +
+                fadeOut(tween(Dimensions.Animation.quick)),
         ) {
             TransactionSearchAssistant(
                 query = searchQuery,
@@ -471,8 +476,6 @@ fun TransactionsScreen(
                         text = if (filtersSelected) "Filters · $activeFilterCount" else "Filters",
                         modifier = Modifier.fillMaxWidth(),
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 leadingIcon = {
@@ -509,8 +512,6 @@ fun TransactionsScreen(
                         text = sortOption.label,
                         modifier = Modifier.fillMaxWidth(),
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 leadingIcon = {
@@ -786,135 +787,86 @@ fun TransactionsScreen(
             }
         }
 
-        // Transaction List
-        when {
-            uiState.isLoading -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = Dimensions.Padding.content,
-                        end = Dimensions.Padding.content,
-                        top = Spacing.md,
-                        // Clearance so the stacked export/add FABs don't cover
-                        // the trailing row's overflow menu.
-                        bottom = paddingValues.calculateBottomPadding() + 96.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.xs)
-                ) {
-                    items(8) {
-                        TransactionItemSkeleton()
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = resultsAlpha }) {
+            key(uiState.resultSetVersion) {
+                when {
+                    uiState.isLoading -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = Dimensions.Padding.content,
+                                end = Dimensions.Padding.content,
+                                top = Spacing.md,
+                                bottom = paddingValues.calculateBottomPadding() + 96.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+                        ) {
+                            items(8) { TransactionItemSkeleton() }
+                        }
                     }
-                }
-            }
-            uiState.transactions.isEmpty() -> {
-                EmptyTransactionsState(
-                    searchQuery = searchQuery,
-                    selectedPeriod = selectedPeriod,
-                    onAddClick = onAddTransactionClick
-                )
-            }
-            else -> {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize().overScrollVertical(),
-                    contentPadding = PaddingValues(
-                        start = Dimensions.Padding.content,
-                        end = Dimensions.Padding.content,
-                        top = Spacing.md,
-                        // Clearance so the stacked export/add FABs don't cover
-                        // the trailing row's overflow menu.
-                        bottom = paddingValues.calculateBottomPadding() + 96.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-                    flingBehavior = rememberOverscrollFlingBehavior { listState }
-                ) {
-                    val isDateSort = sortOption == SortOption.DATE_NEWEST || sortOption == SortOption.DATE_OLDEST
-                    if (isDateSort) {
-                        // Iterate through date groups in order
-                        listOf(
-                            DateGroup.TODAY,
-                            DateGroup.YESTERDAY,
-                            DateGroup.THIS_WEEK,
-                            DateGroup.EARLIER
-                        ).forEach { dateGroup ->
-                            uiState.groupedTransactions[dateGroup]?.let { transactions ->
-                                // Date group header
-                                item {
-                                    SectionHeaderV2(
-                                        title = dateGroup.label,
-                                        modifier = Modifier.padding(vertical = Spacing.sm)
-                                    )
-                                }
-
-                                // Transactions in this group
-                                itemsIndexed(
-                                    items = transactions,
-                                    key = { _, txn -> txn.id }
-                                ) { rowIndex, transaction ->
-                                    Box(
-                                        modifier = Modifier.staggeredIntro(
-                                            index = rowIndex,
-                                            enabled = staggerEnabled,
-                                        )
-                                    ) {
-                                    com.spendly.tracker.ui.components.cards.TransactionItem(
-                                        transaction = transaction,
-                                        showDate = dateGroup == DateGroup.EARLIER,
-                                        convertedAmount = convertedAmounts[transaction.id],
-                                        displayCurrency = if (isUnifiedMode) selectedCurrency else null,
-                                        categoryDisplayAmount = categoryDisplayAmounts[transaction.id],
-                                        profileAccountKeys = profileAccountKeys,
-                                        categoryForIconFallback = transaction.category,
-                                        categoryIconKey = categoriesMap[transaction.category]?.icon,
-                                        refundNote = refundNotes[transaction.id],
-                                        loanLabel = loanLabels[transaction.id],
-                                        onClick = { onTransactionClick(transaction.id) },
-                                        onExcludeToggle = { viewModel.toggleExcludedFromTracking(transaction) },
-                                        onDelete = { viewModel.deleteTransaction(transaction) }
-                                    )
-                                    }
-                                    if (transaction != transactions.last()) {
-                                        HorizontalDivider(
-                                            modifier = Modifier.padding(horizontal = Spacing.md),
-                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                        )
-                                    }
-                                }
+                    uiState.transactions.isEmpty() -> {
+                        EmptyTransactionsState(
+                            searchQuery = searchQuery,
+                            selectedPeriod = selectedPeriod,
+                            onAddClick = onAddTransactionClick
+                        )
+                    }
+                    else -> {
+                        val groups = if (uiState.groupedTransactions.isEmpty()) {
+                            listOf(null to uiState.transactions)
+                        } else {
+                            DateGroup.entries.mapNotNull { group ->
+                                uiState.groupedTransactions[group]?.let { group to it }
                             }
                         }
-                    } else {
-                        // Flat list without date headers for non-date sorts
-                        itemsIndexed(
-                            items = uiState.transactions,
-                            key = { _, txn -> txn.id }
-                        ) { rowIndex, transaction ->
-                            Box(
-                                modifier = Modifier.staggeredIntro(
-                                    index = rowIndex,
-                                    enabled = staggerEnabled,
-                                )
-                            ) {
-                            com.spendly.tracker.ui.components.cards.TransactionItem(
-                                transaction = transaction,
-                                showDate = true,
-                                convertedAmount = convertedAmounts[transaction.id],
-                                displayCurrency = if (isUnifiedMode) selectedCurrency else null,
-                                categoryDisplayAmount = categoryDisplayAmounts[transaction.id],
-                                profileAccountKeys = profileAccountKeys,
-                                categoryForIconFallback = transaction.category,
-                                categoryIconKey = categoriesMap[transaction.category]?.icon,
-                                refundNote = refundNotes[transaction.id],
-                                loanLabel = loanLabels[transaction.id],
-                                onClick = { onTransactionClick(transaction.id) },
-                                onExcludeToggle = { viewModel.toggleExcludedFromTracking(transaction) },
-                                onDelete = { viewModel.deleteTransaction(transaction) }
-                            )
-                            }
-                            if (transaction != uiState.transactions.last()) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = Spacing.md),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                )
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize().overScrollVertical(),
+                            contentPadding = PaddingValues(
+                                start = Dimensions.Padding.content,
+                                end = Dimensions.Padding.content,
+                                top = Spacing.md,
+                                // Clearance for the export and add buttons.
+                                bottom = paddingValues.calculateBottomPadding() + 96.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                            flingBehavior = rememberOverscrollFlingBehavior { listState },
+                        ) {
+                            groups.forEach { (group, transactions) ->
+                                if (group != null) {
+                                    item(key = group.name) {
+                                        SectionHeaderV2(
+                                            title = group.label,
+                                            modifier = Modifier.padding(vertical = Spacing.sm)
+                                        )
+                                    }
+                                }
+                                items(transactions, key = { it.id }) { transaction ->
+                                    Column(Modifier.animateItem()) {
+                                        com.spendly.tracker.ui.components.cards.TransactionItem(
+                                            transaction = transaction,
+                                            showDate = group == null || group == DateGroup.EARLIER,
+                                            convertedAmount = convertedAmounts[transaction.id],
+                                            displayCurrency = if (isUnifiedMode) selectedCurrency else null,
+                                            categoryDisplayAmount = categoryDisplayAmounts[transaction.id],
+                                            profileAccountKeys = profileAccountKeys,
+                                            categoryForIconFallback = transaction.category,
+                                            categoryIconKey = categoriesMap[transaction.category]?.icon,
+                                            refundNote = refundNotes[transaction.id],
+                                            loanLabel = loanLabels[transaction.id],
+                                            onClick = { onTransactionClick(transaction.id) },
+                                            onCreateSmartRule = onCreateSmartRule,
+                                            onExcludeToggle = { viewModel.toggleExcludedFromTracking(transaction) },
+                                            onDelete = { viewModel.deleteTransaction(transaction) }
+                                        )
+                                        if (transaction != transactions.last()) {
+                                            HorizontalDivider(
+                                                modifier = Modifier.padding(horizontal = Spacing.md),
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1246,7 +1198,7 @@ private fun TransactionSearchBar(
         placeholder = {
             Text(
                 text = if (categoryFilter != null) "Search in $categoryFilter…"
-                else "Search merchant, description, tags…",
+                else "Search transactions",
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1322,12 +1274,12 @@ private fun EmptyTransactionsState(
     onAddClick: () -> Unit = {}
 ) {
     val headline = when {
-        searchQuery.isNotEmpty() -> "No results for \"$searchQuery\""
+        searchQuery.isNotEmpty() -> "No results"
         selectedPeriod != TimePeriod.ALL -> "Nothing for ${selectedPeriod.label.lowercase()}"
         else -> "No transactions yet"
     }
     val description = when {
-        searchQuery.isNotEmpty() -> "Try a different search term or clear your filters"
+        searchQuery.isNotEmpty() -> "Change your search or filters."
         selectedPeriod != TimePeriod.ALL -> "Try selecting a different time period"
         else -> "Add your first transaction manually, or scan SMS from the home screen"
     }
@@ -1344,6 +1296,7 @@ private fun EmptyTransactionsState(
             icon = Icons.AutoMirrored.Filled.ReceiptLong,
             headline = headline,
             description = description,
+            modifier = Modifier.verticalScroll(rememberScrollState()),
             actionLabel = actionLabel,
             onAction = onAction
         )

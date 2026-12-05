@@ -184,6 +184,23 @@ interface TransactionDao {
         resultLimit: Int,
     ): List<String>
 
+    @Query("""
+        SELECT * FROM transactions
+        WHERE merchant_name = :merchant
+          AND currency = :currency COLLATE NOCASE
+          AND date_time >= :fromDate AND date_time < :beforeDate
+          AND transaction_type IN ('EXPENSE', 'CREDIT')
+          AND is_deleted = 0 AND is_excluded_from_tracking = 0
+          AND prepaid_expense_id IS NULL AND loan_id IS NULL AND refund_of_transaction_id IS NULL
+        ORDER BY date_time DESC
+    """)
+    suspend fun getPreviousSubscriptionChargeCandidates(
+        merchant: String,
+        currency: String,
+        fromDate: LocalDateTime,
+        beforeDate: LocalDateTime
+    ): List<TransactionEntity>
+
     @Query("SELECT tags FROM transactions WHERE is_deleted = 0 AND tags != '' ORDER BY updated_at DESC")
     suspend fun getDistinctTagStrings(): List<String>
 
@@ -429,6 +446,10 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE transaction_hash = :transactionHash LIMIT 1")
     suspend fun getTransactionByHash(transactionHash: String): TransactionEntity?
 
+    // Batch variant for statement import: one query for a whole file's hashes.
+    @Query("SELECT * FROM transactions WHERE transaction_hash IN (:hashes)")
+    suspend fun getTransactionsByHashes(hashes: List<String>): List<TransactionEntity>
+
     /**
      * Fallback identity lookup for reparse-in-place (Full Resync). transaction_hash
      * includes the parsed amount, so a parser fix that corrects a previously-wrong
@@ -481,6 +502,23 @@ interface TransactionDao {
 
     @Query("SELECT * FROM transactions WHERE reference = :reference AND is_deleted = 0 LIMIT 1")
     suspend fun getTransactionByReference(reference: String): TransactionEntity?
+
+    @Query("""
+        SELECT * FROM transactions
+        WHERE sms_sender IS NOT NULL AND sms_body IS NOT NULL
+        AND currency = :currency
+        AND transaction_type = :type
+        AND CAST(amount AS NUMERIC) = CAST(:amount AS NUMERIC)
+        AND (reference = :reference OR date_time BETWEEN :start AND :end)
+    """)
+    suspend fun getUpiMatchCandidates(
+        currency: String,
+        type: TransactionType,
+        amount: BigDecimal,
+        reference: String?,
+        start: LocalDateTime,
+        end: LocalDateTime
+    ): List<TransactionEntity>
 
     @Query("""
         SELECT * FROM transactions

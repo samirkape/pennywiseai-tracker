@@ -18,6 +18,7 @@ The **Home** route at the root hosts `MainScreen`, which owns the bottom navigat
 ## Duplicate entry points (by design today)
 
 - **Settings** exists as `composable<Settings>` on the **root** host (e.g. from filtered `TransactionsScreen` opened from root) and as `settings` on the **inner** host (tab). Both render the same [`SettingsScreen`](../app/src/main/java/com/spendly/tracker/ui/screens/settings/SettingsScreen.kt); back stack differs by entry path.
+- Both Settings entry points open the same root-level monthly report. Back returns to the Settings instance that opened it.
 - **Budget groups** similarly: root `BudgetGroups` (e.g. from root settings) vs inner `budgets` (tab). Prefer inner tab URLs for in-app navigation when `MainScreen` is already shown.
 
 Future consolidation could deep-link the inner graph from the root with a single route type; that requires passing state into `MainScreen` or merging graphs.

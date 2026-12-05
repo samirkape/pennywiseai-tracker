@@ -64,3 +64,30 @@ fun simulateExtraSavings(
         isAlreadyComplete = isComplete,
     )
 }
+
+/** Extra spending reduces the remaining planned contributions, down to zero. */
+internal fun SavingsGoalPlan.savedAtDeadlineWithExtraSpend(
+    extraSpend: BigDecimal,
+    repeatMonthly: Boolean,
+): BigDecimal {
+    val totalExtraSpend = extraSpendThroughDeadline(extraSpend, repeatMonthly)
+    return actualSaved + (remainingToSave - totalExtraSpend).coerceAtLeast(BigDecimal.ZERO)
+}
+
+internal fun SavingsGoalPlan.extraSpendThroughDeadline(
+    extraSpend: BigDecimal,
+    repeatMonthly: Boolean,
+): BigDecimal {
+    val occurrences = if (repeatMonthly) remainingMonths else remainingMonths.coerceAtMost(1)
+    return extraSpend.coerceAtLeast(BigDecimal.ZERO) * BigDecimal(occurrences)
+}
+
+/** Fixed goals measure target funding. Percentage goals measure income retained. */
+internal val SavingsGoalPlan.deadlineSavingsPercentBasis: BigDecimal
+    get() = if (isFixedAmount) requiredTotalSavings else projectedTotalIncome
+
+internal fun SavingsGoalPlan.deadlineSavingsPercent(savedAtDeadline: BigDecimal): BigDecimal? {
+    val basis = deadlineSavingsPercentBasis
+    if (basis.signum() <= 0) return null
+    return savedAtDeadline.movePointRight(2).divide(basis, 2, RoundingMode.HALF_UP)
+}

@@ -12,17 +12,18 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -62,6 +63,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.spendly.tracker.R
 import com.spendly.tracker.ui.components.AnimatedCurrencyText
+import com.spendly.tracker.ui.components.PeriodPickerButton
+import com.spendly.tracker.ui.components.SheetOptionRow
 import com.spendly.tracker.ui.effects.rememberReducedMotion
 import com.spendly.tracker.ui.theme.Dimensions
 import com.spendly.tracker.ui.theme.PlayfairDisplayFontFamily
@@ -143,6 +146,8 @@ fun HeroSpendCard(
 
     SpendlyCardV2(
         contentPadding = Spacing.md,
+        shape = RoundedCornerShape(24.dp),
+        border = null,
         modifier = modifier
             .fillMaxWidth()
             .then(
@@ -178,23 +183,24 @@ fun HeroSpendCard(
             horizontalAlignment = Alignment.Start,
         ) {
             // ── Eyebrow: "SPENDING" section label (left) + period date ▼ + status pill (right) ──
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.Center,
             ) {
                 // Left: fixed section label — same pattern as "THIS WEEK", "LAST 7 DAYS"
                 Text(
                     text = stringResource(R.string.home_spent_so_far).uppercase(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.textMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     letterSpacing = 0.66.sp,
+                    modifier = Modifier.align(Alignment.CenterVertically).padding(end = 12.dp),
                 )
-                // Right: tappable period date range + optional status pill
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.clickable {
+                PeriodPickerButton(
+                    label = periodChipText,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    onClick = {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         if (useExternalPeriodSheet) {
                             onPeriodChipClick!!.invoke()
@@ -202,26 +208,13 @@ fun HeroSpendCard(
                             showOptionsSheet = true
                         }
                     },
-                ) {
-                    Text(
-                        text = periodChipText.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.textMuted,
-                        letterSpacing = 0.66.sp,
-                    )
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.textMuted,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
+                )
             }
 
             Spacer(modifier = Modifier.height(Spacing.sm))
 
             // ── Amount row: big expense + "of [income]" ──────────────────────
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .combinedClickable(
@@ -235,21 +228,20 @@ fun HeroSpendCard(
                             onShowBreakdown()
                         },
                     ),
-                verticalAlignment = Alignment.Bottom,
             ) {
                 AnimatedCurrencyText(
                     text = CurrencyFormatter.formatCurrency(currentMonthExpenses.setScale(0, RoundingMode.HALF_UP), currency),
-                    style = MaterialTheme.typography.headlineLarge.copy(
+                    style = MaterialTheme.typography.displayLarge.copy(
                         letterSpacing = (-0.25).sp,
+                        fontFeatureSettings = "tnum",
                     ),
                     fontWeight = FontWeight.Bold,
                     brush = null,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 if (incomeForProgress > BigDecimal.ZERO) {
-                    Spacer(modifier = Modifier.width(6.dp))
                     Row(
-                        verticalAlignment = Alignment.Bottom,
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .clickable {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -259,18 +251,17 @@ fun HeroSpendCard(
                     ) {
                         Text(
                             text = "of $incomeFormatted",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.textMuted,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                         Icon(
                             imageVector = Icons.Default.Info,
                             contentDescription = "How is this calculated?",
-                            tint = MaterialTheme.colorScheme.textMuted.copy(alpha = 0.6f),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .size(13.dp)
-                                .padding(bottom = 1.dp)
-                                .align(Alignment.Bottom),
+                                .padding(bottom = 1.dp),
                         )
                     }
                 }
@@ -299,22 +290,23 @@ fun HeroSpendCard(
             Spacer(modifier = Modifier.height(Spacing.xs))
 
             // ── Footer: day progress (left) + remaining (right) ──────────────
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (periodDayLabel.isNotEmpty()) {
                     Text(
                         text = periodDayLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.textMuted,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 12.dp),
                     )
                 }
                 if (incomeForProgress > BigDecimal.ZERO) {
                     AnimatedCurrencyText(
                         text = "$remainingFormatted remaining",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.SemiBold,
                         color = accentColor,
                     )
@@ -548,40 +540,6 @@ internal fun SpendProgressBar(
                     .fillMaxHeight()
                     .fillMaxWidth(drawnExpense)
                     .background(expenseColor),
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SheetOptionRow(
-    title: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        shape = RoundedCornerShape(Dimensions.CornerRadius.medium),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Spacing.md, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             )
         }
     }

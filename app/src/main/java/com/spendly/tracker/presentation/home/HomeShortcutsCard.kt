@@ -1,8 +1,8 @@
 package com.spendly.tracker.presentation.home
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -11,33 +11,39 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Receipt
+import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.spendly.tracker.R
 import com.spendly.tracker.ui.components.cards.SpendlyCardV2
 import com.spendly.tracker.ui.theme.Spacing
+import com.spendly.tracker.ui.theme.cardBorder
+import com.spendly.tracker.ui.theme.spendAmber
 import com.spendly.tracker.ui.theme.spendGreen
-import com.spendly.tracker.ui.theme.spendGreenBg
 import com.spendly.tracker.ui.theme.spendPurple
-import com.spendly.tracker.ui.theme.spendPurpleBg
 
 @Composable
 fun HomeShortcutsCard(
+    subscriptionCount: Int,
+    onSubscriptions: (() -> Unit)?,
     prepaidCount: Int,
     loanCount: Int,
     groupCount: Int,
@@ -45,96 +51,136 @@ fun HomeShortcutsCard(
     onLoans: () -> Unit,
     onTransactionGroups: () -> Unit,
     modifier: Modifier = Modifier,
+    purchaseCount: Int = 0,
+    onPlannedPurchases: (() -> Unit)? = null,
+    showPrepaidExpenses: Boolean = true,
+    showLoans: Boolean = true,
+    showTransactionGroups: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier.fillMaxWidth().height(IntrinsicSize.Max),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        ShortcutTile(
-            icon = Icons.Outlined.Receipt,
-            tint = scheme.spendGreen,
-            tintBg = scheme.spendGreenBg,
-            label = "PREPAID",
-            value = prepaidCount.toString(),
-            caption = if (prepaidCount == 1) "active plan" else "active plans",
-            onClick = onPrepaidExpenses,
-            modifier = Modifier.weight(1f).fillMaxHeight(),
-        )
-        ShortcutTile(
-            icon = Icons.Outlined.SwapHoriz,
-            tint = scheme.spendPurple,
-            tintBg = scheme.spendPurpleBg,
-            label = "LOANS",
-            value = loanCount.toString(),
-            caption = "open",
-            onClick = onLoans,
-            modifier = Modifier.weight(1f).fillMaxHeight(),
-        )
-        ShortcutTile(
-            icon = Icons.Outlined.Folder,
-            tint = scheme.primary,
-            tintBg = scheme.primaryContainer.copy(alpha = 0.35f),
-            label = "GROUPS",
-            value = groupCount.toString(),
-            caption = if (groupCount == 1) "group" else "groups",
-            onClick = onTransactionGroups,
-            modifier = Modifier.weight(1f).fillMaxHeight(),
-        )
+    val shortcuts = buildList {
+        if (onSubscriptions != null) {
+            add(HomeShortcut(
+                icon = Icons.Outlined.Refresh,
+                tint = scheme.spendAmber,
+                label = stringResource(R.string.home_subscriptions_tile),
+                value = subscriptionCount.toString(),
+                caption = stringResource(R.string.home_subscriptions_active),
+                onClick = onSubscriptions,
+            ))
+        }
+        if (showLoans) {
+            add(HomeShortcut(
+                icon = Icons.Outlined.SwapHoriz,
+                tint = scheme.spendPurple,
+                label = "Loans",
+                value = loanCount.toString(),
+                caption = "open",
+                onClick = onLoans,
+            ))
+        }
+        if (onPlannedPurchases != null) {
+            add(HomeShortcut(
+                icon = Icons.Outlined.ShoppingBag,
+                tint = scheme.onSecondaryContainer,
+                label = stringResource(R.string.planned_purchases_shortcut),
+                value = purchaseCount.toString(),
+                caption = stringResource(R.string.planned_purchases_shortcut_caption),
+                onClick = onPlannedPurchases,
+            ))
+        }
+        if (showPrepaidExpenses) {
+            add(HomeShortcut(
+                icon = Icons.Outlined.Receipt,
+                tint = scheme.spendGreen,
+                label = "Prepaid",
+                value = prepaidCount.toString(),
+                caption = if (prepaidCount == 1) "active plan" else "active plans",
+                onClick = onPrepaidExpenses,
+            ))
+        }
+        if (showTransactionGroups) {
+            add(HomeShortcut(
+                icon = Icons.Outlined.Folder,
+                tint = scheme.primary,
+                label = "Groups",
+                value = groupCount.toString(),
+                caption = if (groupCount == 1) "group" else "groups",
+                onClick = onTransactionGroups,
+            ))
+        }
+    }
+    if (shortcuts.isEmpty()) return
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val columns = when {
+            maxWidth >= 560.dp -> shortcuts.size
+            shortcuts.size == 4 -> 2
+            else -> 3
+        }
+        SpendlyCardV2(modifier = Modifier.fillMaxWidth(), contentPadding = 0.dp) {
+            shortcuts.chunked(columns).forEachIndexed { index, row ->
+                if (index > 0) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = Spacing.md),
+                        color = scheme.cardBorder,
+                    )
+                }
+                ShortcutRow(row)
+            }
+        }
     }
 }
 
+private data class HomeShortcut(
+    val icon: ImageVector,
+    val tint: Color,
+    val label: String,
+    val value: String,
+    val caption: String,
+    val onClick: () -> Unit,
+)
+
 @Composable
-private fun ShortcutTile(
-    icon: ImageVector,
-    tint: Color,
-    tintBg: Color,
-    label: String,
-    value: String,
-    caption: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    SpendlyCardV2(
-        modifier = modifier,
-        onClick = onClick,
-        contentPadding = Spacing.md,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(tintBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
+private fun ShortcutRow(shortcuts: List<HomeShortcut>) {
+    val colors = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+    Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max)) {
+        shortcuts.forEachIndexed { index, shortcut ->
+            if (index > 0) {
+                VerticalDivider(
+                    modifier = Modifier.fillMaxHeight().padding(vertical = Spacing.md),
+                    color = colors.cardBorder,
+                )
             }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = tint,
-                letterSpacing = 0.66.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(
+                modifier = Modifier.weight(1f).fillMaxHeight()
+                    .clickable(role = Role.Button, onClick = shortcut.onClick)
+                    .padding(horizontal = Spacing.xs, vertical = Spacing.md),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                ) {
+                    Icon(shortcut.icon, contentDescription = null, tint = shortcut.tint, modifier = Modifier.size(14.dp))
+                    Text(shortcut.label, style = typography.labelMedium, color = colors.onSurfaceVariant)
+                }
+                Text(
+                    text = shortcut.value,
+                    style = typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = Spacing.sm),
+                )
+                Text(
+                    text = shortcut.caption,
+                    style = typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(top = Spacing.sm),
-        )
-        Text(
-            text = caption,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }

@@ -66,6 +66,9 @@ interface PrepaidAllocationDao {
     """)
     fun getAllocationsWithCurrencyBetweenMonths(startMonth: String, endMonth: String): Flow<List<PrepaidAllocationWithCurrency>>
 
+    @Query("SELECT * FROM prepaid_allocations")
+    suspend fun getAllAllocations(): List<PrepaidAllocationEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(allocations: List<PrepaidAllocationEntity>): List<Long>
 

@@ -94,7 +94,7 @@ data class SavingsRateSummary(
 suspend fun computeMonthlySavingsRates(
     transactions: List<TransactionEntity>,
     ranges: List<Pair<YearMonth, Pair<LocalDate, LocalDate>>>,
-    currentMonth: YearMonth,
+    currentMonth: YearMonth?,
     amountOf: suspend (TransactionEntity) -> BigDecimal,
 ): List<MonthlySavingsRate> {
     val tracked = transactions.filter { !it.isExcludedFromTracking }
@@ -179,7 +179,7 @@ fun computeSavingsProjection(
     if (!summary.hasData) return null
 
     val horizon = horizonMonths.coerceIn(1, SAVINGS_PROJECTION_MAX_HORIZON)
-    val currentBucket = summary.months.firstOrNull {
+    val currentBucket = summary.months.lastOrNull {
         !today.isBefore(it.start) && !today.isAfter(it.end)
     }
     val completed = summary.months.filter { it.end.isBefore(today) && it.income.signum() > 0 }
@@ -221,7 +221,7 @@ fun computeSavingsProjection(
         val projectedIncome = currentBucket.income.takeIf { it.signum() > 0 } ?: baselineIncome
 
         projected += ProjectedSavingsMonth(
-            month = YearMonth.from(today),
+            month = currentBucket.month,
             income = projectedIncome.setScale(2, RoundingMode.HALF_UP),
             spent = projectedSpend.setScale(2, RoundingMode.HALF_UP),
             isCurrent = true,
@@ -230,10 +230,10 @@ fun computeSavingsProjection(
     }
 
     val firstFutureOffset = if (currentBucket != null) 1 else 0
-    val thisMonth = YearMonth.from(today)
+    val firstMonth = currentBucket?.month ?: YearMonth.from(today)
     for (offset in firstFutureOffset until horizon) {
         projected += ProjectedSavingsMonth(
-            month = thisMonth.plusMonths(offset.toLong()),
+            month = firstMonth.plusMonths(offset.toLong()),
             income = baselineIncome.setScale(2, RoundingMode.HALF_UP),
             spent = spendBaseline!!.setScale(2, RoundingMode.HALF_UP),
             isCurrent = false,

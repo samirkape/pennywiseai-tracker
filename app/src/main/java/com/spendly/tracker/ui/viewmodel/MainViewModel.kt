@@ -5,7 +5,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.spendly.tracker.BuildConfig
 import com.spendly.tracker.data.contacts.ContactsResolver
-import com.spendly.tracker.data.manager.PremiumManager
 import com.spendly.tracker.data.preferences.UserPreferencesRepository
 import com.spendly.tracker.ui.components.WhatsNewContent
 import com.spendly.tracker.ui.components.WhatsNewVersion
@@ -23,11 +22,9 @@ import javax.inject.Inject
 class MainViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val userPreferencesRepository: UserPreferencesRepository,
-    premiumManager: PremiumManager,
     internal val contactsResolver: ContactsResolver
 ) : ViewModel() {
 
-    val isPremium: StateFlow<Boolean> = premiumManager.isPremium
 
     private val _whatsNewVersion = MutableStateFlow<WhatsNewVersion?>(null)
     val whatsNewVersion: StateFlow<WhatsNewVersion?> = _whatsNewVersion.asStateFlow()

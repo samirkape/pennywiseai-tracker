@@ -10,6 +10,7 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.spendly.tracker.worker.OptimizedSmsReaderWorker
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -49,6 +50,7 @@ class SmsScanManager @Inject constructor(
     fun scheduleIncrementalScan(
         forceResync: Boolean = false,
         replaceExisting: Boolean = false,
+        onEnqueued: (UUID) -> Unit = {},
     ): Boolean {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS)
             != PackageManager.PERMISSION_GRANTED
@@ -79,6 +81,7 @@ class SmsScanManager @Inject constructor(
             if (replaceExisting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
             smsReaderWork
         )
+        onEnqueued(smsReaderWork.id)
         return true
     }
 

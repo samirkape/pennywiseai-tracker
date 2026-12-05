@@ -1,104 +1,75 @@
 package com.spendly.tracker.ui.screens.analytics
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import com.spendly.tracker.ui.effects.overScrollVertical
-import com.spendly.tracker.ui.effects.rememberOverscrollFlingBehavior
-import com.spendly.tracker.ui.effects.rememberReducedMotion
-import com.spendly.tracker.ui.effects.staggeredIntro
-import com.spendly.tracker.ui.sharedElementIfAvailable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.automirrored.filled.ViewList
-import androidx.compose.material.icons.automirrored.filled.ShowChart
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.TrendingDown
-import androidx.compose.material.icons.automirrored.filled.TrendingUp
-import androidx.compose.material.icons.filled.*
-import com.spendly.tracker.domain.model.InsightType
-import com.spendly.tracker.domain.model.SmartInsight
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.spendly.tracker.presentation.common.PaymentMode
-import com.spendly.tracker.presentation.common.PaymentModeGroup
+import com.spendly.tracker.R
+import com.spendly.tracker.data.database.entity.TransactionEntity
+import com.spendly.tracker.data.database.entity.TransactionType
 import com.spendly.tracker.presentation.common.TimePeriod
 import com.spendly.tracker.presentation.common.TransactionTypeFilter
-import com.spendly.tracker.ui.components.PeriodRangeNavigator
-import com.spendly.tracker.ui.components.*
-import com.spendly.tracker.ui.components.charts.CategoryBreakdown
-import com.spendly.tracker.ui.components.charts.CategorySlice
-import com.spendly.tracker.ui.components.charts.CategoryView
-import com.spendly.tracker.ui.components.charts.ChartCard
-import com.spendly.tracker.ui.components.charts.ChartSegmentedControl
-import com.spendly.tracker.ui.components.charts.ChartTone
-import com.spendly.tracker.ui.components.charts.ComparisonMetric
-import com.spendly.tracker.ui.components.charts.DistributionBucket
-import com.spendly.tracker.ui.components.charts.FinancialComparison
-import com.spendly.tracker.ui.components.charts.MetricCard
-import com.spendly.tracker.ui.components.charts.MetricDelta
-import com.spendly.tracker.ui.components.charts.MetricEmphasis
-import com.spendly.tracker.ui.components.charts.MetricStrip
-import com.spendly.tracker.ui.components.charts.RankedBarChart
-import com.spendly.tracker.ui.components.charts.RankedItem
-import com.spendly.tracker.ui.components.charts.TimePoint
-import com.spendly.tracker.ui.components.charts.TimeSeriesChart
-import com.spendly.tracker.ui.components.charts.TimeSeriesSeries
-import com.spendly.tracker.ui.components.charts.TimeSeriesStyle
-import com.spendly.tracker.ui.components.charts.TransactionDistribution
-import com.spendly.tracker.ui.components.charts.chartPalette
-import com.spendly.tracker.ui.components.cards.ListItemCardV2
-import com.spendly.tracker.ui.components.cards.SectionHeaderV2
-import com.spendly.tracker.ui.components.cards.SectionLinkAction
-import com.spendly.tracker.ui.components.*
-import com.spendly.tracker.ui.icons.CategoryMapping
-import com.spendly.tracker.ui.screens.savings.SavingsRatePreviewCard
+import com.spendly.tracker.ui.components.CustomDateRangePickerDialog
+import com.spendly.tracker.ui.components.CustomTitleTopAppBar
+import com.spendly.tracker.ui.effects.overScrollVertical
+import com.spendly.tracker.ui.effects.rememberOverscrollFlingBehavior
 import com.spendly.tracker.ui.screens.savings.SavingsViewModel
-import com.spendly.tracker.ui.theme.*
+import com.spendly.tracker.ui.theme.Dimensions
+import com.spendly.tracker.ui.theme.Spacing
 import com.spendly.tracker.ui.utils.LocalWindowSizeInfo
 import com.spendly.tracker.utils.CurrencyFormatter
 import com.spendly.tracker.utils.DateRangeUtils
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.launch
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
+/**
+ * Analytics, laid out as a native mobile analytics screen: one dominant figure per view,
+ * supporting numbers that stay quiet, compact breakdowns instead of KPI grid walls.
+ *
+ * The tab switch swaps the whole view — each view has its own hero, its own supporting pair
+ * and its own drill-downs, so the screen never becomes a scrolling dashboard.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AnalyticsScreen(
@@ -132,991 +103,851 @@ fun AnalyticsScreen(
     onNavigateToInsights: () -> Unit = {},
     onNavigateToCreditCardAnalytics: (startEpoch: Long, endEpoch: Long, currency: String) -> Unit = { _, _, _ -> },
     onNavigateToSavings: () -> Unit = {},
+    onNavigateToCategoryAnalytics: (String) -> Unit = {},
 ) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val selectedPeriod by viewModel.selectedPeriod.collectAsStateWithLifecycle()
-    val transactionTypeFilter by viewModel.transactionTypeFilter.collectAsStateWithLifecycle()
-    val selectedCurrency by viewModel.selectedCurrency.collectAsStateWithLifecycle()
-    val customDateRange by viewModel.customDateRange.collectAsStateWithLifecycle()
-    val isUnifiedMode by viewModel.isUnifiedMode.collectAsStateWithLifecycle()
-    val useFinancialMonth by viewModel.useFinancialMonth.collectAsStateWithLifecycle()
-    val periodAnchorMonth by viewModel.periodAnchorMonth.collectAsStateWithLifecycle()
-    val chartType by viewModel.selectedChartType.collectAsStateWithLifecycle()
-    val categoryFilter by viewModel.categoryFilter.collectAsStateWithLifecycle()
-    val compactAnalyticsCards by viewModel.compactAnalyticsCards.collectAsStateWithLifecycle()
-    // The full savings experience lives on its own page; this only feeds the compact preview.
-    val savingsViewModel: SavingsViewModel = hiltViewModel()
-    val savingsRate by savingsViewModel.savingsRate.collectAsStateWithLifecycle()
-    val savingsProjection by savingsViewModel.savingsProjection.collectAsStateWithLifecycle()
-    // Use rememberSaveable to preserve UI state across navigation
-    var showDateRangePicker by rememberSaveable { mutableStateOf(false) }
-    var showChartTypeSelector by remember { mutableStateOf(false) }
-    var categoryView by rememberSaveable { mutableStateOf(CategoryView.BARS) }
-    // Which series the trend chart plots: 0 = Spending, 1 = Income, 2 = Outflow.
-    var trendSeries by rememberSaveable { mutableStateOf(0) }
-    var selectedOverviewTab by rememberSaveable { mutableStateOf(AnalyticsOverviewTab.SPENDING) }
+    AnalyticsConceptTheme {
+        val palette = LocalAnalyticsPalette.current
 
-    val tabs = AnalyticsOverviewTab.entries
-    val pagerState = rememberPagerState(
-        initialPage = tabs.indexOf(selectedOverviewTab).coerceAtLeast(0),
-        pageCount = { tabs.size },
-    )
+        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+        val selectedPeriod = uiState.period
+        val periodAnchorMonth = uiState.periodAnchorMonth
+        val selectedCurrency = uiState.currency
+        val customDateRange = uiState.dateRange.takeIf { selectedPeriod == TimePeriod.CUSTOM }
 
-    // Keep pager and tab in sync — use settledPage so intermediate animation pages
-    // don't trigger a feedback loop when jumping non-adjacent tabs (e.g. Outflow → Invested).
-    LaunchedEffect(pagerState.settledPage) {
-        val newTab = tabs.getOrNull(pagerState.settledPage) ?: return@LaunchedEffect
-        if (newTab != selectedOverviewTab) selectedOverviewTab = newTab
-    }
-    LaunchedEffect(selectedOverviewTab) {
-        val targetPage = tabs.indexOf(selectedOverviewTab).coerceAtLeast(0)
-        if (pagerState.settledPage != targetPage) pagerState.animateScrollToPage(targetPage)
-    }
+        // The full savings experience lives on its own page; the overview only links to it.
+        val savingsViewModel: SavingsViewModel = hiltViewModel()
+        val savingsRate by savingsViewModel.savingsRate.collectAsStateWithLifecycle()
+        val savingsProjection by savingsViewModel.savingsProjection.collectAsStateWithLifecycle()
 
-    // Remember scroll position across navigation
-    val listState = rememberSaveable(saver = LazyListState.Saver) {
-        LazyListState()
-    }
+        var showDateRangePicker by rememberSaveable { mutableStateOf(false) }
+        var showPeriodOptions by rememberSaveable { mutableStateOf(false) }
+        var selectedTab by rememberSaveable { mutableStateOf(AnalyticsOverviewTab.OUTFLOW) }
 
-    val customRangeLabel = remember(customDateRange) {
-        DateRangeUtils.formatDateRange(customDateRange)
-    }
+        val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+        val scrollScope = rememberCoroutineScope()
 
-    val activePeriodRange = remember(uiState.periodStart, uiState.periodEnd) {
-        if (uiState.periodStart != null && uiState.periodEnd != null) {
-            uiState.periodStart!! to uiState.periodEnd!!
-        } else {
-            null
+        fun selectTab(tab: AnalyticsOverviewTab) {
+            if (selectedTab == tab) return
+            selectedTab = tab
+            scrollScope.launch { listState.animateScrollToItem(0) }
         }
-    }
-    val periodRangeLabel = remember(activePeriodRange) {
-        activePeriodRange?.let { (start, end) -> DateRangeUtils.formatDateRange(start, end) }
-    }
 
-    val showPeriodNavigator = remember(selectedPeriod, periodAnchorMonth) {
-        periodAnchorMonth != null &&
-            selectedPeriod != TimePeriod.ALL &&
-            selectedPeriod != TimePeriod.CURRENT_FY
-    }
-    val canNavigateToNextPeriod = remember(periodAnchorMonth) {
-        periodAnchorMonth?.isBefore(YearMonth.now()) == true
-    }
-    val drillDownPeriodEpochs: Pair<Long?, Long?> = remember(activePeriodRange) {
-        val range = activePeriodRange
-        if (range == null) null to null else range.first.toEpochDay() to range.second.toEpochDay()
-    }
+        val periodRangeLabel = uiState.dateRange?.let(DateRangeUtils::formatDateRange) ?: selectedPeriod.label
 
-    // Length of the period the hero card covers — the denominator for the per-day figure.
-    val periodDays = remember(uiState.periodStart, uiState.periodEnd) {
-        val start = uiState.periodStart
-        val end = uiState.periodEnd
-        if (start != null && end != null) {
-            (java.time.temporal.ChronoUnit.DAYS.between(start, end).toInt() + 1).coerceAtLeast(1)
-        } else {
-            0
+        val drillDownPeriodEpochs: Pair<Long?, Long?> = remember(uiState.periodStart, uiState.periodEnd) {
+            val start = uiState.periodStart
+            val end = uiState.periodEnd
+            if (start == null || end == null) null to null else start.toEpochDay() to end.toEpochDay()
         }
-    }
 
-    // ── Dashboard figures ───────────────────────────────────────────────────
-    // Every visual below reads the same UiState values, so the charts, the metrics and the
-    // drill-downs can never disagree with one another.
-    val palette = chartPalette()
-    val spendingTotal = uiState.periodOutflow?.spending ?: uiState.totalExpense
-    val spendingCount = uiState.periodOutflow?.spendingTransactionCount ?: 0
-    val incomeTotal = uiState.incomeSummary?.total ?: uiState.totalIncome
-    val incomeCount = uiState.incomeSummary?.transactionCount ?: 0
-    val netCashFlow = uiState.incomeSummary?.net
-        ?: incomeTotal.subtract(uiState.periodOutflow?.total ?: BigDecimal.ZERO)
-    val averageTransaction = if (spendingCount > 0) {
-        spendingTotal.divide(BigDecimal(spendingCount), 2, RoundingMode.HALF_UP)
-    } else {
-        BigDecimal.ZERO
-    }
-    val previousSpending = spendingTotal.previousFrom(uiState.periodOutflow?.spendingDeltaPercent)
-    val previousIncome = incomeTotal.previousFrom(uiState.incomeSummary?.deltaPercent)
-
-    val categorySlices = remember(uiState.categoryBreakdown, palette) {
-        uiState.categoryBreakdown.mapIndexed { index, category ->
-            CategorySlice(
-                name = category.name,
-                amount = category.amount,
-                count = category.transactionCount,
-                share = (category.percentage / 100f).coerceIn(0f, 1f),
-                color = palette.seriesColor(index),
-                icon = CategoryMapping.categories[category.name]?.icon,
+        fun drillDownToTransactions(
+            category: String? = null,
+            merchant: String? = null,
+            transactionType: String? = null,
+            paymentMode: String? = null,
+        ) {
+            onNavigateToTransactions(
+                category,
+                merchant,
+                TimePeriod.CUSTOM.name,
+                selectedCurrency,
+                transactionType,
+                drillDownPeriodEpochs.first,
+                drillDownPeriodEpochs.second,
+                paymentMode,
+                null,
+                null,
             )
         }
-    }
-    val merchantRows = remember(uiState.topMerchants, palette) {
-        uiState.topMerchants.mapIndexed { index, merchant ->
-            RankedItem(
-                name = merchant.name,
-                value = merchant.amount,
-                count = merchant.transactionCount,
-                caption = if (merchant.isSubscription) "Recurring subscription" else null,
-                color = palette.seriesColor(index),
-            )
-        }
-    }
-    val distributionBuckets = remember(uiState.amountBuckets) {
-        uiState.amountBuckets.map { bucket ->
-            DistributionBucket(
-                label = bucket.rangeLabel.ifBlank { bucket.label },
-                amount = bucket.amount,
-                count = bucket.transactionCount,
-            )
-        }
-    }
-    val trendPoints = remember(uiState.spendingTrend) { uiState.spendingTrend.toTimePoints() }
 
-    // The trend chart plots one series at a time; "Compare" draws spending and income
-    // on the same axis so the gap between them is obvious.
-    val trendSeriesList = remember(uiState.spendingTrend, uiState.incomeTrend) {
-        val spending = TimeSeriesSeries(
-            name = "Spending",
-            points = uiState.spendingTrend.toTimePoints(),
-            color = palette.accent,
-            style = TimeSeriesStyle.LINE,
-            filled = true,
-        )
-        val income = TimeSeriesSeries(
-            name = "Income",
-            points = uiState.incomeTrend.toTimePoints(),
-            color = palette.positive,
-            style = TimeSeriesStyle.LINE,
-            filled = false,
-        )
-        listOf(spending, income)
-    }
-    val visibleTrendSeries = when (trendSeries) {
-        1 -> listOf(trendSeriesList[1])
-        2 -> listOf(trendSeriesList[0], trendSeriesList[1])
-        else -> listOf(trendSeriesList[0])
-    }
+        val scrollBehaviorSmall = TopAppBarDefaults.pinnedScrollBehavior()
+        val hazeState = remember { HazeState() }
 
-    fun drillDownToTransactions(
-        category: String? = null,
-        merchant: String? = null,
-        transactionType: String? = transactionTypeFilter.name,
-        paymentMode: String? = null,
-        bankName: String? = null,
-        accountLast4: String? = null,
-    ) {
-        onNavigateToTransactions(
-            category,
-            merchant,
-            TimePeriod.CUSTOM.name,
-            selectedCurrency,
-            transactionType,
-            drillDownPeriodEpochs.first,
-            drillDownPeriodEpochs.second,
-            paymentMode,
-            bankName,
-            accountLast4,
-        )
-    }
-
-    // Scroll behaviors for collapsible TopAppBar
-    val scrollBehaviorSmall = TopAppBarDefaults.pinnedScrollBehavior()
-    val scrollBehaviorLarge = scrollBehaviorSmall
-    val hazeState = remember { HazeState() }
-
-    Scaffold(
-        modifier = Modifier,
-        containerColor = Color.Transparent,
-        topBar = {
-            CustomTitleTopAppBar(
-                scrollBehaviorSmall = scrollBehaviorSmall,
-                scrollBehaviorLarge = scrollBehaviorLarge,
-                title = "Analytics",
-                hazeState = hazeState,
-                hasActionButton = true,
-                actionContent = {
-                    IconButton(onClick = onNavigateToInsights) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = "Smart Insights"
-                        )
-                    }
-                }
-            )
-        }
-    ) { paddingValues ->
-    val windowSizeInfo = LocalWindowSizeInfo.current
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .overScrollVertical()
-            .hazeSource(hazeState)
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(
-            start = Dimensions.Padding.content,
-            end = Dimensions.Padding.content,
-            top = paddingValues.calculateTopPadding() + Spacing.sm,
-            bottom = windowSizeInfo.bottomNavBarPadding + Spacing.md
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        flingBehavior = rememberOverscrollFlingBehavior { listState }
-    ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                AnalyticsReferencePeriodChipRow(
-                    selectedPeriod = selectedPeriod,
-                    onPeriodSelected = { viewModel.selectPeriod(it) },
-                    onCustomSelected = { showDateRangePicker = true },
-                )
-
-                periodAnchorMonth?.let { anchorMonth ->
-                    if (showPeriodNavigator && periodRangeLabel != null) {
-                        AnalyticsReferenceDateNavigator(
-                            label = periodRangeLabel,
-                            onPrevious = { viewModel.navigateToMonth(anchorMonth.minusMonths(1)) },
-                            onNext = { viewModel.navigateToMonth(anchorMonth.plusMonths(1)) },
-                            canGoNext = canNavigateToNextPeriod,
-                        )
-                    }
-                }
-
-                AnalyticsReferenceOverviewTabs(
-                    selectedTab = selectedOverviewTab,
-                    onTabSelected = { selectedOverviewTab = it },
-                )
-
-                if (uiState.periodOutflow != null || uiState.incomeSummary != null || uiState.investmentInsights != null || uiState.paymentModeBreakdown != null) {
-                HorizontalPager(
-                    state = pagerState,
-                    beyondViewportPageCount = 1,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { page ->
-                    val tab = tabs.getOrNull(page) ?: return@HorizontalPager
-                    AnalyticsReferenceHeroCard(
-                        selectedTab = tab,
-                        periodOutflow = uiState.periodOutflow,
-                        investmentInsights = uiState.investmentInsights,
-                        paymentModeBreakdown = uiState.paymentModeBreakdown,
-                        incomeSummary = uiState.incomeSummary,
-                        currency = selectedCurrency,
-                        periodDays = periodDays,
-                        onTotalClick = {
-                            when (tab) {
-                                AnalyticsOverviewTab.OUTFLOW -> drillDownToTransactions(transactionType = null)
-                                AnalyticsOverviewTab.SPENDING -> drillDownToTransactions(transactionType = TransactionTypeFilter.EXPENSE.name)
-                                AnalyticsOverviewTab.INVESTED -> drillDownToTransactions(transactionType = TransactionTypeFilter.INVESTMENT.name)
-                                AnalyticsOverviewTab.INCOME -> drillDownToTransactions(transactionType = TransactionTypeFilter.INCOME.name)
-                            }
-                        },
-                        onMetricClick = { metricIndex ->
-                            when (tab) {
-                                AnalyticsOverviewTab.OUTFLOW -> when (metricIndex) {
-                                    0 -> drillDownToTransactions(transactionType = TransactionTypeFilter.EXPENSE.name)
-                                    1 -> drillDownToTransactions(transactionType = TransactionTypeFilter.INVESTMENT.name)
-                                    2 -> drillDownToTransactions(transactionType = TransactionTypeFilter.CC_BILL_PAYMENT.name)
-                                }
-                                AnalyticsOverviewTab.SPENDING -> when (metricIndex) {
-                                    0 -> {
-                                        val (start, end) = drillDownPeriodEpochs
-                                        if (start != null && end != null) {
-                                            onNavigateToCreditCardAnalytics(start, end, selectedCurrency)
-                                        } else {
-                                            drillDownToTransactions(transactionType = TransactionTypeFilter.EXPENSE.name, paymentMode = "CREDIT_CARD")
-                                        }
-                                    }
-                                    1 -> drillDownToTransactions(transactionType = TransactionTypeFilter.EXPENSE.name, paymentMode = "BANK_ACCOUNT")
-                                    2 -> drillDownToTransactions(transactionType = TransactionTypeFilter.EXPENSE.name, paymentMode = "CASH")
-                                }
-                                AnalyticsOverviewTab.INVESTED -> drillDownToTransactions(transactionType = TransactionTypeFilter.INVESTMENT.name)
-                                AnalyticsOverviewTab.INCOME -> drillDownToTransactions(transactionType = TransactionTypeFilter.INCOME.name)
-                            }
-                        },
-                    )
-                }
-                }
-            }
-        }
-
-        item {
-            MetricStrip {
-                MetricCard(
-                    label = "Income",
-                    value = CurrencyFormatter.formatCurrencyWhole(incomeTotal, selectedCurrency),
-                    modifier = Modifier.weight(1f),
-                    emphasis = MetricEmphasis.COMPACT,
-                    fillHeight = true,
-                    delta = uiState.incomeSummary?.deltaPercent?.let { delta ->
-                        MetricDelta(
-                            text = signedPercent(delta),
-                            tone = if (delta >= 0f) ChartTone.POSITIVE else ChartTone.NEGATIVE,
-                            increasing = delta >= 0f,
-                        )
-                    },
-                    caption = "$incomeCount ${if (incomeCount == 1) "credit" else "credits"}",
-                )
-                MetricCard(
-                    label = "Net flow",
-                    value = CurrencyFormatter.formatCurrencyWhole(netCashFlow, selectedCurrency),
-                    modifier = Modifier.weight(1f),
-                    emphasis = MetricEmphasis.COMPACT,
-                    fillHeight = true,
-                    caption = "income − outflow",
-                )
-                MetricCard(
-                    label = "Average",
-                    value = CurrencyFormatter.formatCurrencyWhole(averageTransaction, selectedCurrency),
-                    modifier = Modifier.weight(1f),
-                    emphasis = MetricEmphasis.COMPACT,
-                    fillHeight = true,
-                    caption = "per transaction",
-                )
-            }
-        }
-
-        if (previousSpending != null || previousIncome != null) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    SectionHeaderV2(title = "How this period compares")
-                    ChartCard {
-                        FinancialComparison(
-                            metrics = listOf(
-                                ComparisonMetric(
-                                    label = "Spending",
-                                    current = spendingTotal,
-                                    previous = previousSpending,
-                                    currency = selectedCurrency,
-                                    positiveIsGood = false,
-                                    caption = "$spendingCount txns",
-                                ),
-                                ComparisonMetric(
-                                    label = "Income",
-                                    current = incomeTotal,
-                                    previous = previousIncome,
-                                    currency = selectedCurrency,
-                                    positiveIsGood = true,
-                                    caption = "$incomeCount credits",
-                                ),
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-
-        if (uiState.spendingTrend.size >= 2) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    SectionHeaderV2(
-                        title = "Spend trend",
-                        action = {
-                            Box {
-                                TextButton(
-                                    onClick = { showChartTypeSelector = !showChartTypeSelector },
-                                    colors = ButtonDefaults.textButtonColors(
-                                        contentColor = MaterialTheme.colorScheme.primary,
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = Spacing.xs)
-                                ) {
-                                    Text(
-                                        text = when (chartType) {
-                                            ChartType.LINE -> "Line"
-                                            ChartType.BAR -> "Bar"
-                                            ChartType.HEATMAP -> "Heatmap"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                    Icon(
-                                        imageVector = if (showChartTypeSelector) {
-                                            Icons.Default.KeyboardArrowUp
-                                        } else {
-                                            Icons.Default.KeyboardArrowDown
-                                        },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(Dimensions.Icon.small),
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showChartTypeSelector,
-                                    onDismissRequest = { showChartTypeSelector = false },
-                                ) {
-                                    ChartType.entries.forEach { type ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = when (type) {
-                                                        ChartType.LINE -> "Line Chart"
-                                                        ChartType.BAR -> "Bar Chart"
-                                                        ChartType.HEATMAP -> "Heatmap"
-                                                    },
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = when (type) {
-                                                        ChartType.LINE -> Icons.AutoMirrored.Filled.ShowChart
-                                                        ChartType.BAR -> Icons.Default.BarChart
-                                                        ChartType.HEATMAP -> Icons.Default.GridView
-                                                    },
-                                                    contentDescription = null,
-                                                )
-                                            },
-                                            trailingIcon = if (chartType == type) {
-                                                {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Check,
-                                                        contentDescription = null,
-                                                    )
-                                                }
-                                            } else null,
-                                            onClick = {
-                                                viewModel.setChartType(type)
-                                                showChartTypeSelector = false
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    )
-
-                    @Composable
-                    fun LineOrBarChart(type: ChartType) {
-                        ChartCard {
-                            // Which series the trend shows: spending, income or both together.
-                            ChartSegmentedControl(
-                                options = listOf("Spending", "Income", "Compare"),
-                                selectedIndex = trendSeries,
-                                onSelect = { trendSeries = it },
-                            )
-                            Spacer(modifier = Modifier.height(Spacing.sm))
-                            TimeSeriesChart(
-                                series = visibleTrendSeries,
-                                currency = selectedCurrency,
-                                height = 190.dp,
-                            )
-                        }
-                    }
-
-                    @Composable
-                    fun HeatmapChart() {
-                        SpendingHeatmap(data = uiState.spendingTrend)
-                    }
-
-                    Crossfade(
-                        targetState = chartType,
-                        label = "chart_transition"
-                    ) { type ->
-                        if (type == ChartType.HEATMAP) HeatmapChart() else LineOrBarChart(type)
-                    }
-                }
-            }
-        }
-
-        if (uiState.categoryBreakdown.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    SectionHeaderV2(title = "Spending by category")
-                    ChartCard(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp)) {
-                        // Bars compare amounts, the donut shows the mix, the table lists numbers.
-                        ChartSegmentedControl(
-                            options = listOf("Bars", "Donut", "Table"),
-                            selectedIndex = categoryView.ordinal,
-                            onSelect = { categoryView = CategoryView.entries[it] },
-                        )
-                        Spacer(modifier = Modifier.height(Spacing.sm))
-                        CategoryBreakdown(
-                            slices = categorySlices,
-                            currency = selectedCurrency,
-                            view = categoryView,
-                            onSelect = { slice -> drillDownToTransactions(category = slice.name) },
-                        )
-                    }
-                }
-            }
-        }
-
-        if (uiState.topMerchants.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    SectionHeaderV2(
-                        title = "Top merchants",
-                        action = {
-                            SectionLinkAction(text = "View all", onClick = { drillDownToTransactions() })
-                        },
-                    )
-                    ChartCard(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
-                        RankedBarChart(
-                            items = merchantRows,
-                            currency = selectedCurrency,
-                            onSelect = { merchant ->
-                                drillDownToTransactions(merchant = merchant.name)
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        if (uiState.amountBuckets.any { it.transactionCount > 0 }) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    SectionHeaderV2(title = "Spending by size")
-                    ChartCard {
-                        TransactionDistribution(
-                            buckets = distributionBuckets,
-                            currency = selectedCurrency,
-                            onSelect = { index ->
-                                val bucket = uiState.amountBuckets.getOrNull(index) ?: return@TransactionDistribution
-                                onNavigateToTransactionsByAmount(
-                                    bucket.minAmount,
-                                    bucket.maxAmount,
-                                    selectedCurrency,
-                                    transactionTypeFilter.name,
-                                    drillDownPeriodEpochs.first,
-                                    drillDownPeriodEpochs.second,
+        Scaffold(
+            containerColor = palette.canvas,
+            topBar = {
+                CustomTitleTopAppBar(
+                    scrollBehaviorSmall = scrollBehaviorSmall,
+                    scrollBehaviorLarge = scrollBehaviorSmall,
+                    title = "Analytics",
+                    hazeState = hazeState,
+                    hasActionButton = true,
+                    actionContent = {
+                        IconButton(onClick = onNavigateToInsights) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.surfaceRaised),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = "Smart Insights",
+                                    modifier = Modifier.size(20.dp),
+                                    tint = palette.textPrimary,
                                 )
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                SectionHeaderV2(
-                    title = "Savings",
-                    action = {
-                        SectionLinkAction(text = "Open", onClick = onNavigateToSavings)
+                            }
+                        }
                     },
                 )
-                SavingsRatePreviewCard(
-                    summary = savingsRate,
-                    projection = savingsProjection,
-                    onClick = onNavigateToSavings,
-                )
-            }
-        }
-
-
-        // Empty state
-        if (uiState.topMerchants.isEmpty() && uiState.categoryBreakdown.isEmpty() && !uiState.isLoading) {
-            item {
-                EmptyAnalyticsState(onScanSmsClick = onNavigateToHome)
-            }
-        }
-    }
-    }
-
-    if (showDateRangePicker) {
-        CustomDateRangePickerDialog(
-            onDismiss = { showDateRangePicker = false },
-            onConfirm = { startDate, endDate ->
-                viewModel.setCustomDateRange(startDate, endDate)
-                showDateRangePicker = false
             },
-            initialStartDate = customDateRange?.first,
-            initialEndDate = customDateRange?.second
-        )
-    }
-}
-
-@Composable
-private fun AnalyticsCategoryCard(
-    categories: List<CategoryData>,
-    currency: String,
-    onCategoryClick: (CategoryData) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    val sorted = remember(categories) { categories.sortedByDescending { it.amount } }
-    val visible = if (expanded) sorted else sorted.take(5)
-    val hiddenCount = (sorted.size - visible.size).coerceAtLeast(0)
-    val maxAmount = sorted.maxOfOrNull { it.amount } ?: BigDecimal.ZERO
-
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-            visible.forEachIndexed { index, category ->
-                val info = CategoryMapping.categories[category.name] ?: CategoryMapping.categories["Others"]!!
-                // Near-black category colors vanish on dark surfaces; fall back to a visible neutral.
-                val accent = if (info.color.luminance() < 0.08f) MaterialTheme.colorScheme.onSurfaceVariant else info.color
-                val fraction = if (maxAmount > BigDecimal.ZERO)
-                    (category.amount.toFloat() / maxAmount.toFloat()).coerceIn(0f, 1f)
-                else 0f
-
-                val animatedFraction by animateFloatAsState(
-                    targetValue = fraction,
-                    animationSpec = tween(durationMillis = 600, delayMillis = index * 60),
-                    label = "categoryBarFraction_$index",
-                )
-
+        ) { paddingValues ->
+            if (uiState.isLoading) {
+                Box(Modifier.fillMaxSize().padding(paddingValues), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                return@Scaffold
+            }
+            val windowSizeInfo = LocalWindowSizeInfo.current
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(palette.canvas)
+                    .padding(top = paddingValues.calculateTopPadding()),
+            ) {
+                // The active window and view switch stay pinned; only the active view scrolls.
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onCategoryClick(category) }
-                        .padding(vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = Dimensions.Padding.content),
                 ) {
-                    // Name row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // Left: dot + name · txn count (single line)
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(accent),
-                            )
-                            Text(
-                                text = category.name,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Normal,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "· ${category.transactionCount} txn${if (category.transactionCount != 1) "s" else ""}",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        // Right: % (neutral) + amount
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "${category.percentage.toInt()}%",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = CurrencyFormatter.formatCurrency(category.amount, currency),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-
-                    // Animated progress bar
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f)),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(animatedFraction)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(accent),
-                        )
-                    }
-                }
-
-                if (index != visible.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 0.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.15f),
+                    AnalyticsPeriodControlRow(
+                        rangeLabel = periodRangeLabel,
+                        periodLabel = periodControlLabel(selectedPeriod, periodAnchorMonth),
+                        onOpenPeriodPicker = { showPeriodOptions = true },
+                        // Month presets and steered months can be browsed; fixed windows cannot.
+                        onPrevious = periodAnchorMonth?.let {
+                            { viewModel.stepMonth(-1) }
+                        },
+                        onNext = periodAnchorMonth
+                            ?.takeIf { it < YearMonth.now() }
+                            ?.let { { viewModel.stepMonth(1) } },
                     )
+                    AnalyticsTabs(
+                        selectedTab = selectedTab,
+                        onTabSelected = ::selectTab,
+                    )
+                    Spacer(Modifier.height(Spacing.md))
                 }
-            }
 
-            if (hiddenCount > 0 || expanded) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.15f))
-                Row(
+                LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { expanded = !expanded }
-                        .padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
+                        .weight(1f)
+                        .overScrollVertical()
+                        .hazeSource(hazeState),
+                    contentPadding = PaddingValues(
+                        start = Dimensions.Padding.content,
+                        end = Dimensions.Padding.content,
+                        bottom = windowSizeInfo.bottomNavBarPadding + Spacing.lg,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                    flingBehavior = rememberOverscrollFlingBehavior { listState },
                 ) {
-                    Text(
-                        text = if (expanded) "Show less" else "$hiddenCount more categories",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Icon(
-                        imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    item {
+                        Crossfade(
+                            targetState = selectedTab,
+                            animationSpec = tween(Dimensions.Animation.quick),
+                            label = "analytics_view",
+                        ) { tab ->
+                            when (tab) {
+                                AnalyticsOverviewTab.OUTFLOW -> OverviewView(
+                                    uiState = uiState,
+                                    currency = selectedCurrency,
+                                    savingsRate = savingsRate,
+                                    savingsProjection = savingsProjection,
+                                    onNavigateToInsights = onNavigateToInsights,
+                                    onNavigateToSavings = onNavigateToSavings,
+                                    onSeeAllCategories = { selectTab(AnalyticsOverviewTab.SPENDING) },
+                                    onCategoryClick = onNavigateToCategoryAnalytics,
+                                    onDrillDown = ::drillDownToTransactions,
+                                )
+                                AnalyticsOverviewTab.SPENDING -> SpendingView(
+                                    uiState = uiState,
+                                    currency = selectedCurrency,
+                                    onCategoryClick = onNavigateToCategoryAnalytics,
+                                    onDrillDown = ::drillDownToTransactions,
+                                )
+                                AnalyticsOverviewTab.INVESTED -> InvestmentsView(
+                                    uiState = uiState,
+                                    currency = selectedCurrency,
+                                    onDrillDown = ::drillDownToTransactions,
+                                )
+                                AnalyticsOverviewTab.INCOME -> IncomeView(
+                                    uiState = uiState,
+                                    currency = selectedCurrency,
+                                    onDrillDown = ::drillDownToTransactions,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
-    }
-}
 
-@Composable
-private fun AnalyticsTopMerchantsCard(
-    merchants: List<MerchantData>,
-    currency: String,
-    onMerchantClick: (MerchantData) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    val reducedMotion = rememberReducedMotion()
-    val sorted = remember(merchants) { merchants.sortedByDescending { it.amount } }
-    val visible = if (expanded) sorted else sorted.take(3)
-    val hiddenCount = (sorted.size - visible.size).coerceAtLeast(0)
-
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-    ) {
-        Column(modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xs)) {
-            visible.forEachIndexed { index, merchant ->
-                Row(
-                    modifier = Modifier
-                        .staggeredIntro(index = index, enabled = !reducedMotion)
-                        .fillMaxWidth()
-                        .clickable { onMerchantClick(merchant) }
-                        .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-                ) {
-                    BrandIcon(
-                        merchantName = merchant.name,
-                        size = 38.dp,
-                        showBackground = true,
-                        modifier = Modifier.sharedElementIfAvailable(
-                            key = "merchant_icon_${merchant.name}"
-                        ),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = merchant.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${merchant.transactionCount} txn${if (merchant.transactionCount != 1) "s" else ""}" +
-                                if (merchant.isSubscription) " · Subscription" else "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+        if (showPeriodOptions) {
+            AnalyticsPeriodPickerSheet(
+                options = analyticsPeriods,
+                selectedPeriod = selectedPeriod,
+                onDismiss = { showPeriodOptions = false },
+                onSelect = { period ->
+                    showPeriodOptions = false
+                    if (period == TimePeriod.CUSTOM) {
+                        showDateRangePicker = true
+                    } else {
+                        viewModel.selectPeriod(period)
                     }
-                    Text(
-                        text = CurrencyFormatter.formatCurrency(merchant.amount, currency),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                if (index != visible.lastIndex) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
-                }
-            }
-
-            if (hiddenCount > 0 || expanded) {
-                TextButton(
-                    onClick = { expanded = !expanded },
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                ) {
-                    Text(
-                        text = if (expanded) "Show less" else "$hiddenCount more merchants",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Icon(
-                        imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                        contentDescription = null,
-                        modifier = Modifier.size(Dimensions.Icon.small),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CategoryListItem(
-    category: CategoryData,
-    currency: String
-) {
-    val categoryInfo = CategoryMapping.categories[category.name]
-        ?: CategoryMapping.categories["Others"]!!
-
-    ListItemCardV2(
-        leadingContent = {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(categoryInfo.color.copy(alpha = 0.1f)),
-                contentAlignment = Alignment.Center
-            ) {
-                CategoryIcon(
-                    category = category.name,
-                    size = 24.dp,
-                    tint = categoryInfo.color
-                )
-            }
-        },
-        title = category.name,
-        subtitle = "${category.transactionCount} transactions",
-        amount = CurrencyFormatter.formatCurrency(category.amount, currency),
-        trailingContent = {
-            Text(
-                text = "${category.percentage.toInt()}%",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
         }
-    )
+
+        if (showDateRangePicker) {
+            CustomDateRangePickerDialog(
+                onDismiss = { showDateRangePicker = false },
+                onConfirm = { startDate, endDate ->
+                    viewModel.setCustomDateRange(startDate, endDate)
+                    showDateRangePicker = false
+                },
+                onConfirmNow = { startDate ->
+                    viewModel.setCustomDateRangeUntilNow(startDate)
+                    showDateRangePicker = false
+                },
+                initialStartDate = customDateRange?.first,
+                initialEndDate = customDateRange?.second,
+            )
+        }
+    }
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Overview
+// ─────────────────────────────────────────────────────────────────────────────
+
 @Composable
-private fun EmptyAnalyticsState(
-    onScanSmsClick: () -> Unit = {}
+private fun OverviewView(
+    uiState: AnalyticsUiState,
+    currency: String,
+    savingsRate: SavingsRateSummary,
+    savingsProjection: SavingsProjection?,
+    onNavigateToInsights: () -> Unit,
+    onNavigateToSavings: () -> Unit,
+    onSeeAllCategories: () -> Unit,
+    onCategoryClick: (String) -> Unit,
+    onDrillDown: (String?, String?, String?, String?) -> Unit,
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(Dimensions.Padding.content),
-        contentAlignment = Alignment.Center
-    ) {
-        SpendlyEmptyState(
-            icon = Icons.AutoMirrored.Filled.ShowChart,
-            headline = "Not enough data yet",
-            description = "Your spending insights will appear here after your first week of tracking",
-            actionLabel = "Scan SMS",
-            onAction = onScanSmsClick
+    val palette = LocalAnalyticsPalette.current
+    val outflow = uiState.periodOutflow
+    val spending = outflow?.spending ?: uiState.totalExpense
+    val invested = uiState.investmentInsights?.totalInvested ?: outflow?.invested ?: BigDecimal.ZERO
+    val income = uiState.incomeSummary?.total ?: uiState.totalIncome
+    val totalOutflow = outflow?.total ?: spending
+
+    Column {
+        AnalyticsHero(
+            eyebrow = "NET SPENDING",
+            amount = CurrencyFormatter.formatCurrency(spending, currency),
+            caption = "Your actual expenses after matched refunds",
+            delta = outflow?.spendingDeltaPercent?.let { formatDelta(it) },
+            deltaIncreasing = (outflow?.spendingDeltaPercent ?: 0f) >= 0f,
+            deltaTone = deltaToneFor(outflow?.spendingDeltaPercent, invert = false),
+            onAmountClick = { onDrillDown(null, null, TransactionTypeFilter.EXPENSE.name, null) },
+        )
+
+        AnalyticsSupportingStats(
+            start = AnalyticsStat(
+                label = "Investments",
+                value = CurrencyFormatter.formatAbbreviated(invested.toDouble(), currency),
+                foot = "Recorded this period",
+                dotColor = palette.primary,
+            ),
+            end = AnalyticsStat(
+                label = "Income",
+                value = CurrencyFormatter.formatAbbreviated(income.toDouble(), currency),
+                foot = "All recorded receipts",
+                dotColor = palette.income,
+            ),
+            onStartClick = { onDrillDown(null, null, TransactionTypeFilter.INVESTMENT.name, null) },
+            onEndClick = { onDrillDown(null, null, TransactionTypeFilter.INCOME.name, null) },
+        )
+
+        Spacer(Modifier.height(Spacing.md))
+
+        AnalyticsSectionHeader(
+            title = "Where your money went",
+            action = "Details",
+            onAction = { onDrillDown(null, null, null, null) },
+        )
+        AnalyticsFlowCard(
+            total = CurrencyFormatter.formatAbbreviated(totalOutflow.toDouble(), currency),
+            totalLabel = "Total cash outflow",
+            segments = listOf(
+                AnalyticsFlowSegment(
+                    label = "Investments",
+                    amount = CurrencyFormatter.formatCurrencyWhole(invested, currency),
+                    share = shareOf(invested, totalOutflow),
+                    color = palette.primary,
+                    onClick = { onDrillDown(null, null, TransactionTypeFilter.INVESTMENT.name, null) },
+                ),
+                AnalyticsFlowSegment(
+                    label = "Credit-card payments",
+                    amount = CurrencyFormatter.formatCurrencyWhole(outflow?.ccBillPayment ?: BigDecimal.ZERO, currency),
+                    share = shareOf(outflow?.ccBillPayment ?: BigDecimal.ZERO, totalOutflow),
+                    color = palette.settlement,
+                    onClick = { onDrillDown(null, null, TransactionTypeFilter.CC_BILL_PAYMENT.name, null) },
+                ),
+                AnalyticsFlowSegment(
+                    label = "Actual expenses",
+                    amount = CurrencyFormatter.formatCurrencyWhole(spending, currency),
+                    share = shareOf(spending, totalOutflow),
+                    color = palette.outflow,
+                    onClick = { onDrillDown(null, null, TransactionTypeFilter.EXPENSE.name, null) },
+                ),
+            ),
+            note = "Card bill payments settle purchases already included in expenses. " +
+                "They are shown here as cash outflow, not additional spending.",
+        )
+
+        AnalyticsSpendTrendSection(
+            trend = uiState.spendingTrend,
+            currency = currency,
+            modifier = Modifier.padding(top = Spacing.md),
+        )
+
+        val topCategories = uiState.categoryBreakdown.sortedByDescending { it.amount }.take(4)
+        if (topCategories.isNotEmpty()) {
+            Spacer(Modifier.height(Spacing.md))
+            AnalyticsSectionHeader(
+                title = "Top spending categories",
+                action = "See all",
+                onAction = onSeeAllCategories,
+            )
+            AnalyticsCategoryRows(
+                rows = topCategories.toCategoryRows(currency, palette) { category ->
+                    onCategoryClick(category.name)
+                },
+            )
+        }
+
+        val insight = uiState.insights.firstOrNull()
+        if (insight != null) {
+            Spacer(Modifier.height(Spacing.md))
+            AnalyticsInsightCallout(
+                title = insight.title,
+                copy = insight.secondaryText.ifBlank { insight.primaryValue },
+                onClick = onNavigateToInsights,
+            )
+        } else if (uiState.categorizationCoverage < 1f) {
+            Spacer(Modifier.height(Spacing.md))
+            AnalyticsInsightCallout(
+                title = "Some spending is still uncategorised",
+                copy = "Tap to review the transactions that need a category before the breakdown is final.",
+                onClick = onNavigateToInsights,
+            )
+        }
+
+        // Savings rate + projection live on their own page; this is the teaser into it.
+        Spacer(Modifier.height(Spacing.md))
+        AnalyticsSectionHeader(
+            title = "Savings",
+            action = "Open",
+            onAction = onNavigateToSavings,
+        )
+        val savedRate = savingsRate.averagePercent
+        val projectedRate = savingsProjection?.projectedPercent
+        AnalyticsSupportingStats(
+            start = AnalyticsStat(
+                label = "Overall saved",
+                value = savingsRateLabel(savedRate),
+                foot = if (savingsRate.hasData) {
+                    stringResource(R.string.savings_preview_last_months, savingsRate.windowMonths)
+                } else {
+                    stringResource(R.string.savings_preview_no_income)
+                },
+                dotColor = if ((savedRate ?: 0f) < 0f) palette.alert else palette.income,
+            ),
+            end = AnalyticsStat(
+                label = "Projected",
+                value = savingsRateLabel(projectedRate),
+                foot = stringResource(
+                    R.string.savings_preview_next_months,
+                    savingsProjection?.horizonMonths ?: SAVINGS_PROJECTION_DEFAULT_HORIZON,
+                ),
+                dotColor = if ((projectedRate ?: 0f) < 0f) palette.alert else palette.income,
+            ),
+            onStartClick = onNavigateToSavings,
+            onEndClick = onNavigateToSavings,
         )
     }
 }
 
-@Composable
-private fun CurrencyFilterRow(
-    selectedCurrency: String,
-    availableCurrencies: List<String>,
-    onCurrencySelected: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    LazyRow(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-    ) {
-        item {
-            Text(
-                text = "Currency:",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(
-                    vertical = Spacing.sm,
-                    horizontal = Spacing.xs
-                )
-            )
-        }
-        items(availableCurrencies) { currency ->
-            FilterChip(
-                selected = selectedCurrency == currency,
-                onClick = { onCurrencySelected(currency) },
-                label = { Text(currency) },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            )
-        }
-    }
-}
+/** "23%", "-12%" or an em dash when the window has no income to rate against. */
+private fun savingsRateLabel(percent: Float?): String =
+    percent?.let { "${it.roundToInt()}%" } ?: "—"
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Spending
+// ─────────────────────────────────────────────────────────────────────────────
 
-/** Two-state list/pie switch for the category section. */
 @Composable
-private fun CategoryViewToggle(
-    showPie: Boolean,
-    onShowPieChange: (Boolean) -> Unit,
+private fun SpendingView(
+    uiState: AnalyticsUiState,
+    currency: String,
+    onCategoryClick: (String) -> Unit,
+    onDrillDown: (String?, String?, String?, String?) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .padding(2.dp),
-    ) {
-        listOf(false to Icons.AutoMirrored.Filled.ViewList, true to Icons.Default.PieChart).forEach { (pie, icon) ->
-            val selected = showPie == pie
-            IconButton(
-                onClick = { onShowPieChange(pie) },
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent),
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = if (pie) "Show pie chart" else "Show list",
-                    modifier = Modifier.size(Dimensions.Icon.small),
-                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
+    val palette = LocalAnalyticsPalette.current
+    val outflow = uiState.periodOutflow
+    val spending = outflow?.spending ?: uiState.totalExpense
+    val count = outflow?.spendingTransactionCount ?: 0
+    val average = if (count > 0) spending.divide(BigDecimal(count), 2, RoundingMode.HALF_UP) else BigDecimal.ZERO
+    val sorted = uiState.categoryBreakdown.sortedByDescending { it.amount }
+    var categoryView by rememberSaveable { mutableStateOf(CategoryBreakdownView.LIST) }
+    var categoriesExpanded by rememberSaveable { mutableStateOf(false) }
+    val visibleCategories = if (categoriesExpanded) sorted else sorted.take(CATEGORY_PREVIEW_COUNT)
+    val hiddenCategoryCount = (sorted.size - visibleCategories.size).coerceAtLeast(0)
+
+    Column {
+        AnalyticsHero(
+            eyebrow = "SPENDING",
+            amount = CurrencyFormatter.formatCurrency(spending, currency),
+            caption = "Net expenses · $count expense transaction${if (count == 1) "" else "s"}",
+            delta = outflow?.spendingDeltaPercent?.let { formatDelta(it) },
+            deltaIncreasing = (outflow?.spendingDeltaPercent ?: 0f) >= 0f,
+            deltaTone = deltaToneFor(outflow?.spendingDeltaPercent, invert = false),
+            onAmountClick = { onDrillDown(null, null, TransactionTypeFilter.EXPENSE.name, null) },
+        )
+
+        AnalyticsSupportingStats(
+            start = AnalyticsStat(
+                label = "Gross expenses",
+                value = CurrencyFormatter.formatCurrencyWhole(spending, currency),
+                foot = "Before adjustments",
+                dotColor = palette.outflow,
+            ),
+            end = AnalyticsStat(
+                label = "Per transaction",
+                value = CurrencyFormatter.formatCurrencyWhole(average, currency),
+                foot = "$count transactions",
+                dotColor = palette.outflow.copy(alpha = 0.55f),
+            ),
+        )
+
+        if (sorted.isNotEmpty()) {
+            Spacer(Modifier.height(Spacing.md))
+            AnalyticsSectionHeader(
+                title = "Category breakdown",
+                trailing = {
+                    AnalyticsBreakdownViewToggle(
+                        view = categoryView,
+                        onToggle = {
+                            categoryView = if (categoryView == CategoryBreakdownView.LIST) {
+                                CategoryBreakdownView.CHART
+                            } else {
+                                CategoryBreakdownView.LIST
+                            }
+                        },
+                    )
+                },
+            )
+            Crossfade(
+                targetState = categoryView,
+                animationSpec = tween(Dimensions.Animation.quick),
+                label = "categoryChartType",
+            ) { view ->
+                Column {
+                    when (view) {
+                        CategoryBreakdownView.LIST -> {
+                            AnalyticsCategoryRows(
+                                rows = visibleCategories.toCategoryRows(currency, palette) { category ->
+                                    onCategoryClick(category.name)
+                                },
+                            )
+                            if (hiddenCategoryCount > 0 || categoriesExpanded) {
+                                AnalyticsExpandCategoriesButton(
+                                    hiddenCount = hiddenCategoryCount,
+                                    expanded = categoriesExpanded,
+                                    onClick = { categoriesExpanded = !categoriesExpanded },
+                                )
+                            }
+                        }
+                        CategoryBreakdownView.CHART -> AnalyticsCategoryPieChart(
+                            categories = sorted,
+                            currency = currency,
+                            onCategoryClick = { onCategoryClick(it.name) },
+                            onOtherCategoriesClick = {
+                                categoriesExpanded = true
+                                categoryView = CategoryBreakdownView.LIST
+                            },
+                        )
+                    }
+                }
+            }
+
+            val topMerchants = uiState.topMerchants.take(TOP_MERCHANT_COUNT)
+            if (topMerchants.isNotEmpty()) {
+                Spacer(Modifier.height(Spacing.md))
+                AnalyticsSectionHeader(
+                    title = "Top merchants",
+                    trailing = { AnalyticsEyebrow("HIGH TO LOW") },
+                )
+                AnalyticsMerchantRows(
+                    merchants = topMerchants,
+                    currency = currency,
+                    onClick = { merchant ->
+                        onDrillDown(null, merchant.name, TransactionTypeFilter.EXPENSE.name, null)
+                    },
                 )
             }
         }
+
+        anomalyNotice(uiState)?.let { (title, copy) ->
+            Spacer(Modifier.height(Spacing.md))
+            AnalyticsNoticeCallout(mark = "!", title = title, copy = copy)
+        }
+
+        val payments = uiState.paymentModeBreakdown
+        if (payments != null) {
+            Spacer(Modifier.height(Spacing.md))
+            val cardAndBank = payments.cardAndBank
+            val cash = payments.cash
+            AnalyticsSummaryPanel(
+                eyebrow = "PAYMENT METHODS",
+                rows = listOf(
+                    AnalyticsSummaryRow(
+                        label = "UPI / bank",
+                        value = cardAndBank?.bankTotal
+                            ?.takeIf { it > BigDecimal.ZERO }
+                            ?.let { "${CurrencyFormatter.formatCurrencyWhole(it, currency)} · ${sharePercent(it, spending)}" }
+                            ?: "Not recorded",
+                        onClick = { onDrillDown(null, null, TransactionTypeFilter.EXPENSE.name, "BANK_ACCOUNT") },
+                    ),
+                    AnalyticsSummaryRow(
+                        label = "Credit card",
+                        value = cardAndBank?.creditTotal
+                            ?.takeIf { it > BigDecimal.ZERO }
+                            ?.let { "${CurrencyFormatter.formatCurrencyWhole(it, currency)} · ${sharePercent(it, spending)}" }
+                            ?: "Not recorded",
+                        onClick = { onDrillDown(null, null, TransactionTypeFilter.EXPENSE.name, "CREDIT_CARD") },
+                    ),
+                    AnalyticsSummaryRow(
+                        label = "Cash",
+                        value = cash?.total
+                            ?.takeIf { it > BigDecimal.ZERO }
+                            ?.let { CurrencyFormatter.formatCurrencyWhole(it, currency) }
+                            ?: "Not recorded",
+                        onClick = { onDrillDown(null, null, TransactionTypeFilter.EXPENSE.name, "CASH") },
+                    ),
+                ),
+            )
+        }
     }
 }
 
-/** "+59.9%" / "−12%" / "0%" with a real minus sign so the direction reads at a glance. */
-private fun signedPercent(deltaPercent: Float): String {
-    val rounded = kotlin.math.round(deltaPercent * 10f) / 10f
+internal const val CATEGORY_PREVIEW_COUNT = 5
+private const val TOP_MERCHANT_COUNT = 5
+
+internal enum class CategoryBreakdownView { LIST, CHART }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Investments
+// ─────────────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun InvestmentsView(
+    uiState: AnalyticsUiState,
+    currency: String,
+    onDrillDown: (String?, String?, String?, String?) -> Unit,
+) {
+    val palette = LocalAnalyticsPalette.current
+    val investment = uiState.investmentInsights
+    val total = investment?.totalInvested ?: BigDecimal.ZERO
+    val count = investment?.transactionCount ?: 0
+    val recurring = investment?.recurringCount ?: 0
+    val investments = uiState.periodTransactions
+        .filter { it.transactionType == TransactionType.INVESTMENT && !it.isExcludedFromTracking }
+        .sortedByDescending { it.dateTime }
+    val duplicates = remember(investments) { findDuplicateInvestments(investments) }
+
+    Column {
+        AnalyticsHero(
+            eyebrow = "RECORDED INVESTMENTS",
+            amount = CurrencyFormatter.formatCurrency(total, currency),
+            caption = buildString {
+                append("$count investment record${if (count == 1) "" else "s"}")
+                if (recurring > 0) append(" · $recurring recurring")
+                if (duplicates.isNotEmpty()) append(" · ${duplicates.size} to verify")
+            },
+            delta = investment?.deltaPercent?.let { formatDelta(it) },
+            deltaIncreasing = (investment?.deltaPercent ?: 0f) >= 0f,
+            deltaTone = deltaToneFor(investment?.deltaPercent, invert = true),
+            onAmountClick = { onDrillDown(null, null, TransactionTypeFilter.INVESTMENT.name, null) },
+        )
+
+        if (duplicates.isNotEmpty()) {
+            AnalyticsNoticeCallout(
+                mark = "!",
+                title = "Possible duplicate · ${CurrencyFormatter.formatCurrencyWhole(duplicates.sumOf { it.amount }, currency)}",
+                copy = duplicates.joinToString(", ") { "${it.merchantName} on ${it.dateLabel}" } +
+                    (if (duplicates.size == 1) " appears" else " appear") +
+                    " more than once. Review the source transactions before changing either record.",
+            )
+        }
+
+        Spacer(Modifier.height(Spacing.md))
+        AnalyticsSectionHeader(
+            title = "Investment activity",
+            trailing = { AnalyticsEyebrow("RECORDED") },
+        )
+        AnalyticsSummaryPanel(
+            rows = buildList {
+                add(AnalyticsSummaryRow("Recorded total", CurrencyFormatter.formatCurrencyWhole(total, currency)))
+                add(AnalyticsSummaryRow("Recurring plans", "$recurring"))
+                add(
+                    AnalyticsSummaryRow(
+                        label = "Largest",
+                        value = CurrencyFormatter.formatCurrencyWhole(investment?.largestInvestment ?: BigDecimal.ZERO, currency),
+                    )
+                )
+                val average = if (count > 0) total.divide(BigDecimal(count), 2, RoundingMode.HALF_UP) else BigDecimal.ZERO
+                add(AnalyticsSummaryRow("Average", CurrencyFormatter.formatCurrencyWhole(average, currency)))
+                if (duplicates.isNotEmpty()) {
+                    add(
+                        AnalyticsSummaryRow(
+                            label = "Possible duplicate",
+                            value = CurrencyFormatter.formatCurrencyWhole(duplicates.sumOf { it.amount }, currency),
+                            valueColor = palette.alert,
+                        )
+                    )
+                }
+            },
+        )
+
+        val verify = duplicates.take(3).map { duplicate ->
+            AnalyticsTxRow(
+                name = "${duplicate.merchantName} · ${duplicate.dateLabel}",
+                subtitle = "Recorded ${duplicate.count} times",
+                amount = CurrencyFormatter.formatCurrency(duplicate.amount, currency),
+                badge = "Possible duplicate",
+                badgeColor = palette.outflow,
+                iconText = duplicate.initial,
+            )
+        }
+        val recent = investments
+            .filterNot { tx -> duplicates.any { it.matches(tx) } }
+            .take(4)
+            .map { tx ->
+                AnalyticsTxRow(
+                    name = "${tx.merchantName} · ${tx.dateTime.format(DATE_LABEL)}",
+                    subtitle = if (tx.isRecurring) "Recurring investment" else "Recorded investment",
+                    amount = CurrencyFormatter.formatCurrency(tx.amount, currency),
+                    iconText = tx.merchantName.take(1).uppercase(),
+                    badge = if (tx.isRecurring) "Recurring" else null,
+                    badgeColor = palette.primary,
+                    onClick = { onDrillDown(null, tx.merchantName, TransactionTypeFilter.INVESTMENT.name, null) },
+                )
+            }
+
+        if (verify.isNotEmpty()) {
+            Spacer(Modifier.height(Spacing.md))
+            AnalyticsSectionHeader(title = "Items to verify")
+            AnalyticsTransactionRows(rows = verify)
+        }
+        if (recent.isNotEmpty()) {
+            Spacer(Modifier.height(Spacing.md))
+            AnalyticsSectionHeader(
+                title = "Recent investments",
+                action = "See all",
+                onAction = { onDrillDown(null, null, TransactionTypeFilter.INVESTMENT.name, null) },
+            )
+            AnalyticsTransactionRows(rows = recent)
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Income
+// ─────────────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun IncomeView(
+    uiState: AnalyticsUiState,
+    currency: String,
+    onDrillDown: (String?, String?, String?, String?) -> Unit,
+) {
+    val palette = LocalAnalyticsPalette.current
+    val summary = uiState.incomeSummary
+    val total = summary?.total ?: uiState.totalIncome
+    val count = summary?.transactionCount ?: 0
+    val sources = uiState.incomeSources
+
+    Column {
+        AnalyticsHero(
+            eyebrow = "TOTAL RECORDED INCOME",
+            amount = CurrencyFormatter.formatCurrency(total, currency),
+            caption = "$count income transaction${if (count == 1) "" else "s"} · includes non-salary receipts",
+            delta = summary?.deltaPercent?.let { formatDelta(it) },
+            deltaIncreasing = (summary?.deltaPercent ?: 0f) >= 0f,
+            deltaTone = deltaToneFor(summary?.deltaPercent, invert = true),
+            onAmountClick = { onDrillDown(null, null, TransactionTypeFilter.INCOME.name, null) },
+        )
+
+        if (sources.isNotEmpty()) {
+            AnalyticsSectionHeader(title = "Income sources")
+            AnalyticsTransactionRows(
+                rows = sources.take(6).mapIndexed { index, source ->
+                    AnalyticsTxRow(
+                        name = source.name,
+                        subtitle = if (source.count == 1) "Recorded income" else "${source.count} credits",
+                        amount = CurrencyFormatter.formatCurrency(source.total, currency),
+                        iconText = source.name.take(1).uppercase(),
+                        iconTint = if (index == 0) palette.income else palette.primary,
+                        onClick = { onDrillDown(null, source.name, TransactionTypeFilter.INCOME.name, null) },
+                    )
+                },
+            )
+        } else {
+            AnalyticsSummaryPanel(
+                eyebrow = "INCOME SOURCES",
+                rows = listOf(
+                    AnalyticsSummaryRow("Largest receipt", CurrencyFormatter.formatCurrencyWhole(summary?.largest ?: BigDecimal.ZERO, currency)),
+                    AnalyticsSummaryRow("Transactions", "$count"),
+                ),
+            )
+        }
+
+        val largestShare = summary?.largest?.let { shareOf(it, total) } ?: 0f
+        if (count > 0 && largestShare < 0.8f) {
+            Spacer(Modifier.height(Spacing.md))
+            AnalyticsNoticeCallout(
+                mark = "i",
+                title = "Income is not all recurring",
+                copy = "Keep one-off receipts separate from salary when judging monthly earning power.",
+            )
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Derivation helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+private val DATE_LABEL: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM")
+
+/** Steered months have no preset of their own, so the control names the month instead of "Custom". */
+private val CONTROL_MONTH_LABEL: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy")
+
+private val analyticsPeriods = listOf(
+    TimePeriod.THIS_MONTH,
+    TimePeriod.CALENDAR_MONTH,
+    TimePeriod.LAST_MONTH,
+    TimePeriod.LAST_3_MONTHS,
+    TimePeriod.LAST_6_MONTHS,
+    TimePeriod.THIS_YEAR,
+    TimePeriod.CURRENT_FY,
+    TimePeriod.CUSTOM,
+)
+
+private fun periodControlLabel(period: TimePeriod, anchorMonth: YearMonth?): String =
+    if (period == TimePeriod.CUSTOM && anchorMonth != null) {
+        anchorMonth.format(CONTROL_MONTH_LABEL)
+    } else {
+        periodChipLabel(period)
+    }
+
+internal fun periodChipLabel(period: TimePeriod): String = when (period) {
+    TimePeriod.THIS_MONTH -> "Pay month"
+    TimePeriod.CALENDAR_MONTH -> "Calendar month"
+    TimePeriod.LAST_MONTH -> "Last month"
+    TimePeriod.LAST_3_MONTHS -> "Last 3 months"
+    TimePeriod.LAST_6_MONTHS -> "Last 6 months"
+    TimePeriod.THIS_YEAR -> "This year"
+    TimePeriod.CURRENT_FY -> "This FY"
+    TimePeriod.CUSTOM -> "Custom"
+    else -> period.label
+}
+
+private fun formatDelta(deltaPercent: Float): String {
+    val rounded = abs(deltaPercent).roundToInt()
     val prefix = when {
-        rounded > 0f -> "+"
-        rounded < 0f -> "−"
+        deltaPercent > 0f -> "+"
+        deltaPercent < 0f -> "-"
         else -> ""
     }
-    return "$prefix${kotlin.math.abs(rounded)}%"
+    return "$prefix$rounded%"
+}
+
+private fun deltaToneFor(deltaPercent: Float?, invert: Boolean): HeroDeltaTone {
+    val delta = deltaPercent ?: return HeroDeltaTone.NEUTRAL
+    if (abs(delta).roundToInt() == 0) return HeroDeltaTone.NEUTRAL
+    val rising = delta >= 0f
+    // Spending up is bad, income up is good; invert flips the judgement for income.
+    val good = if (invert) rising else !rising
+    return if (good) HeroDeltaTone.GOOD else HeroDeltaTone.BAD
+}
+
+private fun shareOf(part: BigDecimal, whole: BigDecimal): Float =
+    if (whole > BigDecimal.ZERO) part.divide(whole, 4, RoundingMode.HALF_UP).toFloat().coerceIn(0f, 1f) else 0f
+
+private fun sharePercent(part: BigDecimal, whole: BigDecimal): String =
+    "${(shareOf(part, whole) * 100).roundToInt()}%"
+
+private fun List<CategoryData>.toCategoryRows(
+    currency: String,
+    palette: AnalyticsPalette,
+    onClick: (CategoryData) -> Unit,
+): List<AnalyticsCategoryRow> {
+    val max = maxOfOrNull { it.amount } ?: BigDecimal.ZERO
+    // The reference cycles the palette down the list rather than tinting every bar the same.
+    val accents = listOf(palette.primary, palette.settlement, palette.outflow, palette.income)
+    return mapIndexed { index, category ->
+        AnalyticsCategoryRow(
+            name = category.name,
+            amount = CurrencyFormatter.formatCurrency(category.amount, currency),
+            fraction = shareOf(category.amount, max),
+            color = accents[index % accents.size],
+            icon = categoryIcon(category.name),
+            onClick = { onClick(category) },
+        )
+    }
+}
+
+private fun anomalyNotice(uiState: AnalyticsUiState): Pair<String, String>? {
+    val insight = uiState.insights.firstOrNull { it.type == com.spendly.tracker.domain.model.InsightType.ANOMALY }
+        ?: return null
+    return insight.title to insight.secondaryText.ifBlank { insight.primaryValue }
+}
+
+private data class DuplicateInvestment(
+    val merchantName: String,
+    val amount: BigDecimal,
+    val count: Int,
+    val dateLabel: String,
+    val key: Triple<String, BigDecimal, java.time.LocalDate>,
+) {
+    val initial: String get() = merchantName.take(1).uppercase()
+    fun matches(tx: TransactionEntity): Boolean =
+        tx.merchantName.trim().lowercase() == key.first &&
+            tx.amount.compareTo(key.second) == 0 &&
+            tx.dateTime.toLocalDate() == key.third
 }
 
 /**
- * Reconstructs the reference-period total from a delta percentage, so the comparison
- * chart can render the previous bar without a second query.
+ * Two records for the same merchant, the same amount and the same day are the only
+ * duplicate signal available without a second query, so that is what we surface.
  */
-private fun BigDecimal.previousFrom(deltaPercent: Float?): BigDecimal? {
-    val delta = deltaPercent ?: return null
-    val factor = 1.0 + delta / 100.0
-    if (factor <= 0.0) return null
-    return divide(BigDecimal.valueOf(factor), 2, RoundingMode.HALF_UP)
-}
-
-/** Maps the analytics trend buckets onto the chart's label/value pairs. */
-private fun List<BalancePoint>.toTimePoints(): List<TimePoint> {
-    if (isEmpty()) return emptyList()
-    val sorted = sortedBy { it.timestamp }
-    val isYearly = sorted.size > 1 && sorted.all { it.timestamp.dayOfYear == 1 }
-    val isMonthly = !isYearly && sorted.all { it.timestamp.dayOfMonth == 1 }
-    val spansYears = sorted.first().timestamp.year != sorted.last().timestamp.year
-    return sorted.map { point ->
-        val label = when {
-            isYearly -> point.timestamp.format(DateTimeFormatter.ofPattern("yyyy"))
-            isMonthly && spansYears -> point.timestamp.format(DateTimeFormatter.ofPattern("MMM yy"))
-            isMonthly -> point.timestamp.format(DateTimeFormatter.ofPattern("MMM"))
-            else -> point.timestamp.format(DateTimeFormatter.ofPattern("dd MMM"))
+private fun findDuplicateInvestments(transactions: List<TransactionEntity>): List<DuplicateInvestment> =
+    transactions
+        .groupBy { Triple(it.merchantName.trim().lowercase(), it.amount, it.dateTime.toLocalDate()) }
+        .filter { it.value.size > 1 }
+        .map { (key, rows) ->
+            DuplicateInvestment(
+                merchantName = rows.first().merchantName.trim(),
+                amount = key.second,
+                count = rows.size,
+                dateLabel = key.third.format(DATE_LABEL),
+                key = key,
+            )
         }
-        TimePoint(label = label, value = point.balance.toDouble(), tooltipLabel = label)
-    }
-}
+        .sortedByDescending { it.amount }

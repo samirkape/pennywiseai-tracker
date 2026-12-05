@@ -22,6 +22,9 @@ interface SubscriptionDao {
     @Query("SELECT * FROM subscriptions WHERE next_payment_date <= :date AND state = 'ACTIVE' ORDER BY next_payment_date ASC")
     fun getUpcomingSubscriptions(date: LocalDate): Flow<List<SubscriptionEntity>>
     
+    @Query("SELECT * FROM subscriptions WHERE TRIM(merchant_name) = TRIM(:merchantName) COLLATE NOCASE AND currency = :currency COLLATE NOCASE")
+    suspend fun getForMerchantInCurrency(merchantName: String, currency: String): List<SubscriptionEntity>
+
     @Query("SELECT * FROM subscriptions WHERE merchant_name = :merchantName AND state = 'ACTIVE'")
     suspend fun getActiveSubscriptionsForMerchant(merchantName: String): List<SubscriptionEntity>
 
@@ -59,8 +62,12 @@ interface SubscriptionDao {
     @Query("UPDATE subscriptions SET state = :state, updated_at = datetime('now') WHERE id = :id")
     suspend fun updateSubscriptionState(id: Long, state: SubscriptionState)
     
-    @Query("UPDATE subscriptions SET next_payment_date = :nextPaymentDate, updated_at = datetime('now') WHERE id = :id")
-    suspend fun updateNextPaymentDate(id: Long, nextPaymentDate: LocalDate)
+    @Query("""
+        UPDATE subscriptions SET next_payment_date = :nextPaymentDate, updated_at = datetime('now')
+        WHERE id = :id AND state = 'ACTIVE'
+          AND (next_payment_date IS NULL OR next_payment_date < :nextPaymentDate)
+    """)
+    suspend fun advanceNextPaymentDate(id: Long, nextPaymentDate: LocalDate)
     
     @Delete
     suspend fun deleteSubscription(subscription: SubscriptionEntity)

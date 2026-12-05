@@ -97,7 +97,7 @@ object CurrencyUtils {
             // Middle East
             "AED", "SAR", "KWD",
             // Asia Pacific
-            "SGD", "AUD", "THB", "MYR", "KRW", "NPR",
+            "SGD", "AUD", "THB", "MYR", "KRW", "NPR", "IDR",
             // Americas
             "CAD",
             // Africa

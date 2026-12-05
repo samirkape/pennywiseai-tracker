@@ -1,5 +1,6 @@
 package com.spendly.tracker.ui.screens.rules
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -10,54 +11,145 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.spendly.tracker.R
+import com.spendly.tracker.data.database.entity.TransactionEntity
 import com.spendly.tracker.domain.model.rule.*
+import com.spendly.tracker.domain.service.readFrom
 import com.spendly.tracker.ui.components.CustomTitleTopAppBar
 import com.spendly.tracker.ui.theme.Dimensions
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import com.spendly.tracker.ui.theme.Spacing
+import com.spendly.tracker.utils.MerchantAliasAuditor
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.util.UUID
+
+private val RuleConditionsSaver = Saver<MutableList<RuleCondition>, String>(
+    save = { Json.encodeToString(it) },
+    restore = { Json.decodeFromString(it) },
+)
+
+@Composable
+private fun conditionFieldLabels(): Map<TransactionField, String> = mapOf(
+    TransactionField.SMS_TEXT to "SMS Text",
+    TransactionField.SMS_SENDER to stringResource(R.string.smart_rule_field_sms_sender),
+    TransactionField.BANK_NAME to "Bank Name",
+    TransactionField.MERCHANT to "Merchant",
+    TransactionField.TYPE to "Transaction Type",
+    TransactionField.AMOUNT to "Amount",
+    TransactionField.CURRENCY to stringResource(R.string.smart_rule_field_currency),
+    TransactionField.CATEGORY to "Category",
+    TransactionField.ACCOUNT_LAST4 to stringResource(R.string.smart_rule_field_account),
+    TransactionField.FROM_ACCOUNT_LAST4 to stringResource(R.string.smart_rule_field_from_account),
+    TransactionField.TO_ACCOUNT_LAST4 to stringResource(R.string.smart_rule_field_to_account),
+    TransactionField.REFERENCE to stringResource(R.string.smart_rule_field_reference),
+    TransactionField.BALANCE_AFTER to stringResource(R.string.smart_rule_field_balance),
+    TransactionField.TRANSACTION_DATE to "Date",
+    TransactionField.TRANSACTION_TIME to "Time of Day",
+    TransactionField.TRANSACTION_HOUR to "Hour",
+    TransactionField.TRANSACTION_DAY_OF_WEEK to "Day of Week",
+    TransactionField.TRANSACTION_DAY_OF_MONTH to "Day of Month",
+)
+
+private fun defaultConditionOperator(field: TransactionField): ConditionOperator =
+    if (field == TransactionField.SMS_TEXT) ConditionOperator.CONTAINS else ConditionOperator.EQUALS
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CreateRuleScreen(
     onNavigateBack: () -> Unit,
     onSaveRule: (TransactionRule) -> Unit,
-    existingRule: TransactionRule? = null
+    existingRule: TransactionRule? = null,
+    sourceTransaction: TransactionEntity? = null,
+    isSaving: Boolean = false,
+    showSaveError: Boolean = false,
 ) {
-    var ruleName by remember(existingRule) { mutableStateOf(existingRule?.name ?: "") }
-    var description by remember(existingRule) { mutableStateOf(existingRule?.description ?: "") }
+    val sourceId = sourceTransaction?.id
+    val merchant = sourceTransaction?.merchantName?.takeIf {
+        it.isNotBlank() && it.trim().lowercase() !in MerchantAliasAuditor.INGEST_PLACEHOLDER_MERCHANTS
+    }
+    val fieldLabels = conditionFieldLabels()
+    val prefilledConditions = remember(sourceTransaction) {
+        sourceTransaction?.let { transaction ->
+            buildMap {
+                for (field in fieldLabels.keys) {
+                    val value = when (field) {
+                        TransactionField.MERCHANT -> merchant.orEmpty()
+                        TransactionField.SMS_TEXT -> field.readFrom(transaction).trim()
+                        TransactionField.BANK_NAME -> field.readFrom(transaction).takeUnless {
+                            it.trim().equals("Manual Entry", ignoreCase = true)
+                        }.orEmpty()
+                        else -> field.readFrom(transaction)
+                    }
+                    if (value.isNotBlank()) {
+                        put(field, RuleCondition(field, defaultConditionOperator(field), value))
+                    }
+                }
+            }
+        }.orEmpty()
+    }
+    val hasSms = TransactionField.SMS_TEXT in prefilledConditions || TransactionField.SMS_SENDER in prefilledConditions
+    val suggestedSubject = merchant ?: if (hasSms) {
+        (prefilledConditions[TransactionField.BANK_NAME] ?: prefilledConditions[TransactionField.SMS_SENDER])?.value
+    } else null
+    val suggestedName = suggestedSubject?.let { stringResource(R.string.smart_rule_categorize_merchant, it.trim()) }
+    val newRuleId = rememberSaveable { UUID.randomUUID().toString() }
+    var ruleName by rememberSaveable(existingRule, sourceId) {
+        mutableStateOf(existingRule?.name ?: suggestedName.orEmpty())
+    }
+    var description by rememberSaveable(existingRule, sourceId) {
+        mutableStateOf(existingRule?.description.orEmpty())
+    }
 
-    // Initialize conditions list from existing rule or use single default condition
-    var conditions by remember(existingRule) {
-        mutableStateOf(existingRule?.conditions?.toMutableList() ?: mutableListOf(
-            RuleCondition(
-                field = TransactionField.AMOUNT,
-                operator = ConditionOperator.LESS_THAN,
-                value = ""
-            )
-        ))
+    var conditions by rememberSaveable(existingRule, sourceId, stateSaver = RuleConditionsSaver) {
+        val initialConditions = when {
+            existingRule != null -> existingRule.conditions.toMutableList()
+            sourceTransaction != null -> buildList {
+                prefilledConditions[TransactionField.MERCHANT]?.let { add(it) }
+                if (hasSms) {
+                    prefilledConditions[TransactionField.SMS_SENDER]?.let { add(it) }
+                    prefilledConditions[TransactionField.BANK_NAME]?.let { add(it) }
+                }
+                if (isEmpty()) add(RuleCondition(TransactionField.MERCHANT, ConditionOperator.EQUALS, ""))
+                add(prefilledConditions.getValue(TransactionField.TYPE))
+            }.toMutableList()
+            else -> mutableListOf(RuleCondition(TransactionField.AMOUNT, ConditionOperator.LESS_THAN, ""))
+        }
+        mutableStateOf(initialConditions)
     }
 
     // Initialize action state from existing rule or use defaults
-    var actionType by remember(existingRule) {
+    var actionType by rememberSaveable(existingRule, sourceId) {
         mutableStateOf(existingRule?.actions?.firstOrNull()?.actionType ?: ActionType.SET)
     }
-    var actionField by remember(existingRule) {
+    var actionField by rememberSaveable(existingRule, sourceId) {
         mutableStateOf(existingRule?.actions?.firstOrNull()?.field ?: TransactionField.CATEGORY)
     }
     var actionFieldDropdownExpanded by remember { mutableStateOf(false) }
     var actionTypeDropdownExpanded by remember { mutableStateOf(false) }
-    var actionValue by remember(existingRule) {
-        mutableStateOf(existingRule?.actions?.firstOrNull()?.value ?: "")
+    var addConditionExpanded by remember { mutableStateOf(false) }
+    var actionValue by rememberSaveable(existingRule, sourceId) {
+        val sourceCategory = sourceTransaction?.category?.trim()?.takeUnless { it.equals("Others", ignoreCase = true) }
+        mutableStateOf(existingRule?.actions?.firstOrNull()?.value ?: sourceCategory.orEmpty())
     }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val saveError = stringResource(R.string.smart_rule_save_failed)
+    LaunchedEffect(showSaveError) {
+        if (showSaveError) snackbarHostState.showSnackbar(saveError)
+    }
+    BackHandler(enabled = isSaving) {}
 
     // Common presets for quick setup
     val commonPresets = listOf(
@@ -153,15 +245,20 @@ fun CreateRuleScreen(
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehaviorLarge.nestedScrollConnection),
         containerColor = Color.Transparent,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             CustomTitleTopAppBar(
                 scrollBehaviorSmall = scrollBehaviorSmall,
                 scrollBehaviorLarge = scrollBehaviorLarge,
-                title = if (existingRule != null) "Edit Rule" else "Create Rule",
+                title = when {
+                    existingRule != null -> "Edit Rule"
+                    sourceTransaction != null -> stringResource(R.string.create_smart_rule)
+                    else -> "Create Rule"
+                },
                 hasBackButton = true,
                 hasActionButton = true,
                 navigationContent = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = onNavigateBack, enabled = !isSaving) {
                         Icon(Icons.Default.Close, contentDescription = "Close")
                     }
                 },
@@ -176,7 +273,7 @@ fun CreateRuleScreen(
 
                             if (isValid) {
                                 val rule = TransactionRule(
-                                    id = existingRule?.id ?: UUID.randomUUID().toString(),
+                                    id = existingRule?.id ?: newRuleId,
                                     name = ruleName,
                                     description = description.takeIf { it.isNotBlank() },
                                     priority = existingRule?.priority ?: 100,
@@ -196,7 +293,7 @@ fun CreateRuleScreen(
                                 onSaveRule(rule)
                             }
                         },
-                        enabled = ruleName.isNotBlank() &&
+                        enabled = !isSaving && ruleName.isNotBlank() &&
                                  conditions.isNotEmpty() &&
                                  conditions.all { it.value.isNotBlank() } &&
                                  (actionType == ActionType.BLOCK || actionValue.isNotBlank())
@@ -220,31 +317,32 @@ fun CreateRuleScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(Spacing.lg)
         ) {
-            // Quick presets
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(Dimensions.Padding.content),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.sm)
-                ) {
-                    Text(
-                        text = "Quick Templates",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Medium
+            if (sourceTransaction == null) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-                        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-                        modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(Dimensions.Padding.content),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.sm)
                     ) {
-                        commonPresets.forEach { (label, action) ->
-                            AssistChip(
-                                onClick = action,
-                                label = { Text(label, style = MaterialTheme.typography.bodySmall) }
-                            )
+                        Text(
+                            text = "Quick Templates",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            commonPresets.forEach { (label, action) ->
+                                AssistChip(
+                                    onClick = action,
+                                    label = { Text(label, style = MaterialTheme.typography.bodySmall) }
+                                )
+                            }
                         }
                     }
                 }
@@ -296,18 +394,58 @@ fun CreateRuleScreen(
                                 fontWeight = FontWeight.Medium
                             )
                         }
-                        TextButton(
-                            onClick = {
+                        Box {
+                            val addBlankCondition = {
                                 conditions = (conditions + RuleCondition(
                                     field = TransactionField.AMOUNT,
                                     operator = ConditionOperator.LESS_THAN,
-                                    value = ""
+                                    value = "",
                                 )).toMutableList()
                             }
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(Dimensions.Icon.small))
-                            Spacer(modifier = Modifier.width(Spacing.xs))
-                            Text("Add Condition")
+                            TextButton(onClick = {
+                                if (prefilledConditions.isEmpty()) addBlankCondition()
+                                else addConditionExpanded = true
+                            }) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(Dimensions.Icon.small))
+                                Spacer(modifier = Modifier.width(Spacing.xs))
+                                Text("Add Condition")
+                            }
+                            if (prefilledConditions.isNotEmpty()) {
+                                DropdownMenu(
+                                    expanded = addConditionExpanded,
+                                    onDismissRequest = { addConditionExpanded = false },
+                                    modifier = Modifier.widthIn(max = 320.dp),
+                                ) {
+                                    prefilledConditions.values.forEach { suggested ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text(fieldLabels.getValue(suggested.field))
+                                                    Text(
+                                                        text = suggested.value,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            },
+                                            onClick = {
+                                                conditions = (conditions + suggested).toMutableList()
+                                                addConditionExpanded = false
+                                            },
+                                        )
+                                    }
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.smart_rule_custom_condition)) },
+                                        onClick = {
+                                            addBlankCondition()
+                                            addConditionExpanded = false
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -354,6 +492,8 @@ fun CreateRuleScreen(
                                 // Field selector
                                 ConditionFieldSelector(
                                     condition = condition,
+                                    fieldLabels = fieldLabels,
+                                    prefilledConditions = prefilledConditions,
                                     onConditionChange = { newCondition ->
                                         conditions = conditions.toMutableList().apply {
                                             set(index, newCondition)
@@ -669,6 +809,7 @@ fun CreateRuleScreen(
                                         TransactionField.TRANSACTION_DATE -> "date"
                                         TransactionField.SEARCHABLE_TEXT -> "SMS, merchant, or description"
                                         TransactionField.TAGS -> "tags"
+                                        else -> fieldLabels.getValue(condition.field)
                                     })
                                     append(" ")
                                     append(when(condition.operator) {
@@ -745,6 +886,8 @@ fun CreateRuleScreen(
 @Composable
 private fun ConditionFieldSelector(
     condition: RuleCondition,
+    fieldLabels: Map<TransactionField, String>,
+    prefilledConditions: Map<TransactionField, RuleCondition>,
     onConditionChange: (RuleCondition) -> Unit
 ) {
     var fieldDropdownExpanded by remember { mutableStateOf(false) }
@@ -754,21 +897,8 @@ private fun ConditionFieldSelector(
         expanded = fieldDropdownExpanded,
         onExpandedChange = { fieldDropdownExpanded = !fieldDropdownExpanded }
     ) {
-        val fieldOptions = listOf(
-            TransactionField.AMOUNT to "Amount",
-            TransactionField.TYPE to "Transaction Type",
-            TransactionField.CATEGORY to "Category",
-            TransactionField.MERCHANT to "Merchant",
-            TransactionField.SMS_TEXT to "SMS Text",
-            TransactionField.BANK_NAME to "Bank Name",
-            TransactionField.TRANSACTION_TIME to "Time of Day",
-            TransactionField.TRANSACTION_HOUR to "Hour",
-            TransactionField.TRANSACTION_DAY_OF_WEEK to "Day of Week",
-            TransactionField.TRANSACTION_DAY_OF_MONTH to "Day of Month",
-            TransactionField.TRANSACTION_DATE to "Date"
-        )
         TextField(
-            value = fieldOptions.firstOrNull { it.first == condition.field }?.second ?: "Amount",
+            value = fieldLabels[condition.field] ?: "Amount",
             onValueChange = { },
             readOnly = true,
             label = { Text("Field") },
@@ -779,11 +909,18 @@ private fun ConditionFieldSelector(
             expanded = fieldDropdownExpanded,
             onDismissRequest = { fieldDropdownExpanded = false }
         ) {
-            fieldOptions.forEach { (field, label) ->
+            fieldLabels.forEach { (field, label) ->
                 DropdownMenuItem(
                     text = { Text(label) },
                     onClick = {
-                        onConditionChange(condition.copy(field = field, value = ""))
+                        if (field != condition.field) {
+                            val replacement = prefilledConditions[field] ?: RuleCondition(
+                                field = field,
+                                operator = defaultConditionOperator(field),
+                                value = "",
+                            )
+                            onConditionChange(replacement.copy(logicalOperator = condition.logicalOperator))
+                        }
                         fieldDropdownExpanded = false
                     }
                 )
@@ -795,7 +932,7 @@ private fun ConditionFieldSelector(
 
     // Operator selector
     val operators = when(condition.field) {
-        TransactionField.AMOUNT -> listOf(
+        TransactionField.AMOUNT, TransactionField.BALANCE_AFTER -> listOf(
             ConditionOperator.LESS_THAN to "<",
             ConditionOperator.GREATER_THAN to ">",
             ConditionOperator.EQUALS to "="
@@ -829,7 +966,8 @@ private fun ConditionFieldSelector(
             ConditionOperator.GREATER_THAN to "after"
         )
         else -> listOf(
-            ConditionOperator.CONTAINS to "contains",
+            ConditionOperator.CONTAINS to "contains phrase",
+            ConditionOperator.CONTAINS_ALL_WORDS to "contains all words",
             ConditionOperator.EQUALS to "equals",
             ConditionOperator.STARTS_WITH to "starts with"
         )
@@ -998,6 +1136,17 @@ private fun ConditionFieldSelector(
                 value = condition.value,
                 onValueChange = { onConditionChange(condition.copy(value = it)) },
                 label = { Text("Value") },
+                supportingText = {
+                    if (condition.operator == ConditionOperator.CONTAINS_ALL_WORDS) {
+                        Text("Every word must appear anywhere in the text, in any order.")
+                    } else if (condition.field == TransactionField.SMS_TEXT &&
+                        condition.operator != ConditionOperator.EQUALS
+                    ) {
+                        Text(stringResource(R.string.smart_rule_sms_text_hint))
+                    } else if (condition.operator == ConditionOperator.CONTAINS) {
+                        Text("Matches the complete phrase, including spaces.")
+                    }
+                },
                 placeholder = {
                     Text(
                         when(condition.field) {
@@ -1010,13 +1159,16 @@ private fun ConditionFieldSelector(
                         }
                     )
                 },
-                keyboardOptions = if (condition.field == TransactionField.AMOUNT) {
-                    KeyboardOptions(keyboardType = KeyboardType.Number)
+                keyboardOptions = if (condition.field == TransactionField.AMOUNT ||
+                    condition.field == TransactionField.BALANCE_AFTER
+                ) {
+                    KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 } else {
                     KeyboardOptions.Default
                 },
                 modifier = Modifier.fillMaxWidth(),
-                singleLine = true
+                singleLine = condition.field != TransactionField.SMS_TEXT,
+                maxLines = if (condition.field == TransactionField.SMS_TEXT) 5 else 1,
             )
         }
     }

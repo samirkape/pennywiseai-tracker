@@ -49,18 +49,13 @@ enum class PaymentMethod(val label: String) {
     UNKNOWN("unknown")
 }
 
-/** Whether the spend was needed to keep the household running. */
-enum class Essentiality(val label: String) {
-    ESSENTIAL("essential"),
-    DISCRETIONARY("discretionary"),
-
-    /** A standing obligation: rent, EMI, card settlement, insurance premium. */
-    FINANCIAL_COMMITMENT("financial_commitment"),
-    INVESTMENT("investment"),
-
-    /** Not enough context to say. */
-    UNKNOWN("unknown")
-}
+// The classification vocabulary lives in domain/model so the transaction table
+// can persist user overrides without depending on the connector package. These
+// aliases keep the brief's existing imports working.
+typealias SpendingNature = com.spendly.tracker.domain.model.SpendingNature
+typealias SpendingFlexibility = com.spendly.tracker.domain.model.SpendingFlexibility
+typealias Beneficiary = com.spendly.tracker.domain.model.Beneficiary
+typealias Recurrence = com.spendly.tracker.domain.model.Recurrence
 
 /** How the amount behaves from month to month. */
 enum class ExpenseBehaviour(val label: String) {

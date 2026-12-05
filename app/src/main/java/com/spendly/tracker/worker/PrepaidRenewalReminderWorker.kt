@@ -14,6 +14,9 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.workDataOf
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -23,10 +26,13 @@ import com.spendly.tracker.R
 import com.spendly.tracker.data.repository.PrepaidExpenseRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.TimeUnit
 
@@ -43,6 +49,8 @@ class PrepaidRenewalReminderWorker @AssistedInject constructor(
 
     companion object {
         private const val WORK_NAME_PERIODIC = "prepaid_renewal_reminder_periodic"
+        private const val CLEANUP_WORK = "prepaid_renewal_cleanup"
+        private const val CLEANUP_ONLY = "cleanup_only"
         private const val CHANNEL_ID = "prepaid_renewal_channel"
         private const val CHANNEL_NAME = "Prepaid Plan Renewals"
         private const val REMINDER_HOUR = 9
@@ -71,6 +79,17 @@ class PrepaidRenewalReminderWorker @AssistedInject constructor(
                     ExistingPeriodicWorkPolicy.KEEP,
                     request
                 )
+            enqueueCleanup(context)
+        }
+
+        fun enqueueCleanup(context: Context) {
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                CLEANUP_WORK,
+                ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<PrepaidRenewalReminderWorker>()
+                    .setInputData(workDataOf(CLEANUP_ONLY to true))
+                    .build()
+            )
         }
 
         fun cancelPeriodic(context: Context) {
@@ -81,22 +100,37 @@ class PrepaidRenewalReminderWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         return try {
             val plans = prepaidExpenseRepository.getUpcomingRenewals(withinDays = RENEWAL_WINDOW_DAYS)
+            val eligibleIds = plans.mapTo(mutableSetOf()) { NOTIFICATION_ID_OFFSET + it.id.toInt() }
+            val notifications = applicationContext.getSystemService(NotificationManager::class.java)
+            notifications?.activeNotifications?.forEach { alert ->
+                if (alert.notification.channelId == CHANNEL_ID && alert.id !in eligibleIds) {
+                    notifications.cancel(alert.tag, alert.id)
+                }
+            }
+            if (inputData.getBoolean(CLEANUP_ONLY, false)) return Result.success()
+
             val today = LocalDate.now()
             for (plan in plans) {
                 val daysLeft = ChronoUnit.DAYS.between(today, plan.endDate)
                 showRenewalNotification(
                     planId = plan.id,
                     merchantName = plan.merchantName,
-                    daysLeft = daysLeft
+                    daysLeft = daysLeft,
+                    endDate = plan.endDate
                 )
             }
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure()
         }
     }
 
-    private fun showRenewalNotification(planId: Long, merchantName: String, daysLeft: Long) {
+    private fun showRenewalNotification(planId: Long, merchantName: String, daysLeft: Long, endDate: LocalDate) {
+        val expiresAt = endDate.plusDays(1).atStartOfDay(ZoneId.systemDefault())
+        val timeout = Duration.between(ZonedDateTime.now(), expiresAt).toMillis()
+        if (timeout <= 0) return
         val context = applicationContext
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -126,7 +160,7 @@ class PrepaidRenewalReminderWorker @AssistedInject constructor(
         }
 
         val intent = Intent(context, MainActivity::class.java).apply {
-            putExtra(MainActivity.EXTRA_OPEN_SUBSCRIPTIONS, true)
+            putExtra(MainActivity.EXTRA_OPEN_PREPAID_PLAN, planId)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pendingIntent = PendingIntent.getActivity(
@@ -139,10 +173,11 @@ class PrepaidRenewalReminderWorker @AssistedInject constructor(
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(title)
-            .setContentText("Tap to renew and avoid service interruption.")
+            .setContentText("Tap to view coverage and log a renewal.")
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
+            .setTimeoutAfter(timeout)
             .build()
 
         notificationManager.notify(NOTIFICATION_ID_OFFSET + planId.toInt(), notification)

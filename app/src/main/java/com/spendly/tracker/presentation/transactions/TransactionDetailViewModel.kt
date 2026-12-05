@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.net.Uri
 import androidx.core.net.toUri
+import com.spendly.tracker.connector.data.analysis.TransactionClassifier
 import com.spendly.tracker.data.currency.CurrencyConversionService
 import com.spendly.tracker.data.database.entity.BudgetImpactType
 import com.spendly.tracker.data.database.entity.CategoryEntity
@@ -29,7 +30,12 @@ import com.spendly.tracker.data.database.entity.PrepaidExpenseEntity
 import com.spendly.tracker.data.repository.PrepaidExpenseRepository
 import com.spendly.tracker.data.repository.TransactionGroupRepository
 import com.spendly.tracker.data.repository.TransactionRepository
+import com.spendly.tracker.domain.model.Beneficiary
 import com.spendly.tracker.domain.model.FutureParsingPromptState
+import com.spendly.tracker.domain.model.PrepaidCoverage
+import com.spendly.tracker.domain.model.Recurrence
+import com.spendly.tracker.domain.model.SpendingFlexibility
+import com.spendly.tracker.domain.model.SpendingNature
 import com.spendly.tracker.domain.model.TransactionRenameCandidate
 import com.spendly.tracker.data.database.entity.TransactionGroupEntity
 import com.spendly.tracker.core.Constants
@@ -41,6 +47,8 @@ import com.spendly.tracker.utils.MerchantAliasAuditor
 import com.spendly.tracker.utils.MerchantNameMatcher
 import com.spendly.tracker.utils.MerchantNameNormalizer
 import com.spendly.tracker.utils.SmsMerchantAliasHints
+import com.spendly.tracker.widget.WidgetRefresher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -81,6 +89,36 @@ data class PreSaveBulkState(
     val merchantName: String = "",
 )
 
+/**
+ * What the classification editor should show for the row being edited.
+ *
+ * [nature], [flexibility], [beneficiary] and [recurrence] are the effective
+ * values: a stored user override when present, otherwise the classifier's
+ * suggestion. The `inferred*` fields let the editor explain what will come back
+ * after a reset.
+ */
+data class ClassificationEditState(
+    val nature: SpendingNature,
+    val flexibility: SpendingFlexibility,
+    val beneficiary: Beneficiary,
+    val recurrence: Recurrence,
+    val subcategory: String?,
+    val inferredNature: SpendingNature,
+    val inferredFlexibility: SpendingFlexibility,
+    val inferredBeneficiary: Beneficiary,
+    val inferredRecurrence: Recurrence,
+    val inferredSubcategory: String?,
+    val natureOverridden: Boolean,
+    val flexibilityOverridden: Boolean,
+    val beneficiaryOverridden: Boolean,
+    val recurrenceOverridden: Boolean,
+    val subcategoryOverridden: Boolean,
+) {
+    val hasOverrides: Boolean
+        get() = natureOverridden || flexibilityOverridden || beneficiaryOverridden ||
+            recurrenceOverridden || subcategoryOverridden
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class TransactionDetailViewModel @Inject constructor(
@@ -110,6 +148,7 @@ class TransactionDetailViewModel @Inject constructor(
     val pendingTags: StateFlow<List<String>> = _pendingTags.asStateFlow()
 
     private val _allUsedTags = MutableStateFlow<List<String>>(emptyList())
+    val quickTagSuggestions: StateFlow<List<String>> = _allUsedTags.asStateFlow()
     private val _tagQuery = MutableStateFlow("")
 
     val tagSuggestions: StateFlow<List<String>> = combine(
@@ -135,7 +174,47 @@ class TransactionDetailViewModel @Inject constructor(
     
     private val _editableTransaction = MutableStateFlow<TransactionEntity?>(null)
     val editableTransaction: StateFlow<TransactionEntity?> = _editableTransaction.asStateFlow()
-    
+
+    /** How often this merchant appears in the period, used for recurrence suggestion. */
+    private val _classificationOccurrences = MutableStateFlow(1)
+
+    /**
+     * Classification shown by the edit screen. The suggestion is recalculated
+     * from the current category/merchant, and any stored override wins.
+     */
+    val classificationEditState: StateFlow<ClassificationEditState?> = combine(
+        _editableTransaction,
+        _transaction,
+        _classificationOccurrences,
+    ) { editable, stored, occurrences ->
+        val txn = editable ?: stored ?: return@combine null
+        // Use the same inference the brief uses, before overrides are applied.
+        // Otherwise the editor's "Suggested" values could disagree with the
+        // brief for transfers, investments and loan rows.
+        val inferred = TransactionClassifier.inferredClassificationOf(
+            transaction = txn,
+            type = TransactionClassifier.financialType(txn, loanDirection = null),
+            merchantOccurrences = occurrences,
+        )
+        ClassificationEditState(
+            nature = txn.spendingNatureOverride ?: inferred.nature,
+            flexibility = txn.spendingFlexibilityOverride ?: inferred.flexibility,
+            beneficiary = txn.beneficiaryOverride ?: inferred.beneficiary,
+            recurrence = txn.recurrenceOverride ?: inferred.recurrence,
+            subcategory = txn.subcategoryOverride ?: inferred.subcategory,
+            inferredNature = inferred.nature,
+            inferredFlexibility = inferred.flexibility,
+            inferredBeneficiary = inferred.beneficiary,
+            inferredRecurrence = inferred.recurrence,
+            inferredSubcategory = inferred.subcategory,
+            natureOverridden = txn.spendingNatureOverride != null,
+            flexibilityOverridden = txn.spendingFlexibilityOverride != null,
+            beneficiaryOverridden = txn.beneficiaryOverride != null,
+            recurrenceOverridden = txn.recurrenceOverride != null,
+            subcategoryOverridden = txn.subcategoryOverride != null,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
     
@@ -412,7 +491,6 @@ class TransactionDetailViewModel @Inject constructor(
                 loadSplits(transactionId)
                 loadReceiptUris(it)
                 it.loanId?.let { id -> loadLoan(id) }
-                it.prepaidExpenseId?.let { id -> loadPrepaidPlan(id) } ?: run { _prepaidPlan.value = null }
                 _budgetImpactType.value = it.budgetImpactType
                 _budgetCategory.value = it.budgetCategory
                 loadAccountProfileId(it)
@@ -526,11 +604,14 @@ class TransactionDetailViewModel @Inject constructor(
         val trimmed = merchantName.trim()
         if (trimmed.isEmpty()) {
             _existingTransactionCount.value = 0
+            _classificationOccurrences.value = 1
             _merchantSuggestionCategories.value = emptyList()
             _merchantMappingCategoryHint.value = null
             clearPastBulkSelections()
             return
         }
+        _classificationOccurrences.value =
+            transactionRepository.getOtherTransactionCountForMerchant(trimmed, txnId, null) + 1
         val keyForBulkCount = effectiveBulkCategoryMerchantKey(trimmed)
         _existingTransactionCount.value = transactionRepository.getOtherTransactionCountForMerchant(
             keyForBulkCount,
@@ -624,6 +705,7 @@ class TransactionDetailViewModel @Inject constructor(
         _tagQuery.value = ""
         _allUsedTags.value = emptyList()
         _merchantSuggestionCategories.value = emptyList()
+        _classificationOccurrences.value = 1
         _originalMerchantNameOnEdit.value = null
         _originalCategoryOnEdit.value = null
         _allKnownMerchants.value = emptyList()
@@ -874,10 +956,94 @@ class TransactionDetailViewModel @Inject constructor(
             current?.copy(description = if (description.isNullOrEmpty()) null else description)
         }
     }
+
+    /** Saves a small organizational edit without opening the full transaction form. */
+    fun saveQuickTags(tags: List<String>) {
+        val current = _transaction.value ?: return
+        viewModelScope.launch {
+            val updated = current.copy(tags = tags.map(String::trim).filter(String::isNotBlank).distinct().joinToString(","))
+            transactionRepository.updateTransaction(updated)
+            _transaction.value = updated
+            _saveSuccess.value = true
+        }
+    }
+
+    fun loadQuickTagSuggestions() {
+        viewModelScope.launch { _allUsedTags.value = transactionRepository.getAllUsedTags() }
+    }
+
+    fun saveQuickCategory(category: String) {
+        val current = _transaction.value ?: return
+        viewModelScope.launch {
+            val updated = current.copy(category = category)
+            transactionRepository.updateTransaction(updated)
+            WidgetRefresher.refreshTransactionWidgets(context)
+            _transaction.value = updated
+            _saveSuccess.value = true
+        }
+    }
+
+    /** Notes are stored in the existing transaction description field. */
+    fun saveQuickNote(note: String) {
+        val current = _transaction.value ?: return
+        viewModelScope.launch {
+            val updated = current.copy(description = note.trim().ifBlank { null })
+            transactionRepository.updateTransaction(updated)
+            _transaction.value = updated
+            _saveSuccess.value = true
+        }
+    }
     
     fun updateRecurringStatus(isRecurring: Boolean) {
         _editableTransaction.update { current ->
             current?.copy(isRecurring = isRecurring)
+        }
+    }
+
+    // ---- Classification overrides ------------------------------------------
+    // Selecting a value stores it on the transaction. Null means "keep the
+    // classifier's suggestion". A stored value survives save and reparse.
+
+    fun updateSpendingNature(nature: SpendingNature) {
+        _editableTransaction.update { current ->
+            current?.copy(spendingNatureOverride = nature)
+        }
+    }
+
+    fun updateSpendingFlexibility(flexibility: SpendingFlexibility) {
+        _editableTransaction.update { current ->
+            current?.copy(spendingFlexibilityOverride = flexibility)
+        }
+    }
+
+    fun updateBeneficiary(beneficiary: Beneficiary) {
+        _editableTransaction.update { current ->
+            current?.copy(beneficiaryOverride = beneficiary)
+        }
+    }
+
+    fun updateRecurrence(recurrence: Recurrence) {
+        _editableTransaction.update { current ->
+            current?.copy(recurrenceOverride = recurrence)
+        }
+    }
+
+    fun updateSubcategory(subcategory: String?) {
+        _editableTransaction.update { current ->
+            current?.copy(subcategoryOverride = subcategory?.trim()?.takeIf { it.isNotBlank() })
+        }
+    }
+
+    /** Drop every override and let the classifier describe this row again. */
+    fun resetClassificationOverrides() {
+        _editableTransaction.update { current ->
+            current?.copy(
+                spendingNatureOverride = null,
+                spendingFlexibilityOverride = null,
+                beneficiaryOverride = null,
+                recurrenceOverride = null,
+                subcategoryOverride = null,
+            )
         }
     }
 
@@ -890,6 +1056,7 @@ class TransactionDetailViewModel @Inject constructor(
         viewModelScope.launch {
             transactionRepository.updateExcludedFromTracking(transactionId, excluded)
             _transaction.update { it?.copy(isExcludedFromTracking = excluded) }
+            WidgetRefresher.refreshTransactionWidgets(context)
         }
     }
 
@@ -933,11 +1100,7 @@ class TransactionDetailViewModel @Inject constructor(
             current?.copy(currency = currency)
         }
         // Recalculate converted amount when currency changes
-        _editableTransaction.value?.let { transaction ->
-            viewModelScope.launch {
-                calculateConvertedAmount(transaction)
-            }
-        }
+        _editableTransaction.value?.let { recalculateConvertedAmount(it) }
     }
 
     // ========== Split Management Methods ==========
@@ -1171,6 +1334,7 @@ class TransactionDetailViewModel @Inject constructor(
             val result = withContext(Dispatchers.IO) {
                 updateTransactionUseCase.execute(updateRequest)
             }
+            WidgetRefresher.refreshTransactionWidgets(context)
 
             // Update in-memory state to reflect committed DB values
             _transaction.value = normalizedTransaction
@@ -1294,6 +1458,16 @@ class TransactionDetailViewModel @Inject constructor(
 
     fun cancelEdit() {
         exitEditMode()
+        // A currency tried in the editor moved the "≈" line; put back the saved row's.
+        _transaction.value?.let { recalculateConvertedAmount(it) }
+    }
+
+    // One lookup at a time, so a slower earlier one can't land over a newer one.
+    private var convertedAmountJob: Job? = null
+
+    private fun recalculateConvertedAmount(transaction: TransactionEntity) {
+        convertedAmountJob?.cancel()
+        convertedAmountJob = viewModelScope.launch { calculateConvertedAmount(transaction) }
     }
     
     fun clearSaveSuccess() {
@@ -1514,6 +1688,7 @@ class TransactionDetailViewModel @Inject constructor(
                     _existingReceipts.value.forEach { receiptManager.deleteReceipt(it.path) }
                     txn.receiptPath?.let { receiptManager.deleteReceipt(it) } // legacy
                     transactionRepository.deleteTransaction(txn)
+                    WidgetRefresher.refreshTransactionWidgets(context)
                     _deleteSuccess.value = true
                 } catch (e: Exception) {
                     _errorMessage.value = "Failed to delete transaction"
@@ -1664,19 +1839,28 @@ class TransactionDetailViewModel @Inject constructor(
         }
     }
 
-    private val _prepaidPlan = MutableStateFlow<PrepaidExpenseEntity?>(null)
-    val prepaidPlan: StateFlow<PrepaidExpenseEntity?> = _prepaidPlan.asStateFlow()
-
-    private fun loadPrepaidPlan(prepaidExpenseId: Long) {
-        viewModelScope.launch {
-            _prepaidPlan.value = prepaidExpenseRepository.getPlanById(prepaidExpenseId)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val prepaidPlan: StateFlow<PrepaidExpenseEntity?> = _transaction
+        .map { it?.id }
+        .distinctUntilChanged()
+        .flatMapLatest { id ->
+            if (id == null) flowOf(null)
+            else prepaidExpenseRepository.getPlanForPayment(id).onEach { plan ->
+                _transaction.update { payment ->
+                    if (payment?.id == id && payment.prepaidExpenseId != plan?.id) {
+                        payment.copy(prepaidExpenseId = plan?.id)
+                    } else payment
+                }
+            }
         }
-    }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    // "Mark as subscription" is the single entry point for turning a transaction into
-    // either a regular recurring subscription or a prepaid plan — the two are mutually
-    // exclusive shapes for the same transaction (one recurs many times, the other is
-    // recognized many times), so the user picks which one applies before either sheet acts.
+    private val _isSavingPrepaid = MutableStateFlow(false)
+    val isSavingPrepaid = _isSavingPrepaid.asStateFlow()
+
+    private val _prepaidError = MutableStateFlow<String?>(null)
+    val prepaidError = _prepaidError.asStateFlow()
+
     private val _showMarkAsSubscriptionChooserSheet = MutableStateFlow(false)
     val showMarkAsSubscriptionChooserSheet: StateFlow<Boolean> = _showMarkAsSubscriptionChooserSheet.asStateFlow()
 
@@ -1706,22 +1890,28 @@ class TransactionDetailViewModel @Inject constructor(
         _showMarkAsPrepaidSheet.value = true
     }
 
-    fun hideMarkAsPrepaidSheet() { _showMarkAsPrepaidSheet.value = false }
+    fun hideMarkAsPrepaidSheet() {
+        _showMarkAsPrepaidSheet.value = false
+        _prepaidError.value = null
+    }
 
-    /** Converts the current (e.g. SMS-parsed) transaction into a prepaid plan retroactively. */
-    fun markTransactionAsPrepaid(totalMonths: Int) {
+    fun markTransactionAsPrepaid(coverage: PrepaidCoverage) {
         val txn = _transaction.value ?: return
+        if (!_isSavingPrepaid.compareAndSet(expect = false, update = true)) return
+        _prepaidError.value = null
         viewModelScope.launch {
             try {
-                val planId = prepaidExpenseRepository.createPlanFromTransaction(
-                    transactionId = txn.id,
-                    totalMonths = totalMonths
-                )
+                prepaidExpenseRepository.createPlanFromTransaction(txn.id, coverage)
                 _transaction.value = transactionRepository.getTransactionById(txn.id)
-                _prepaidPlan.value = prepaidExpenseRepository.getPlanById(planId)
-                _showMarkAsPrepaidSheet.value = false
-            } catch (e: Exception) {
-                _errorMessage.value = "Failed to mark as prepaid: ${e.message}"
+                hideMarkAsPrepaidSheet()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                _prepaidError.value = e.message ?: "Couldn’t save the prepaid plan."
+            } catch (_: Exception) {
+                _prepaidError.value = "Couldn’t save the prepaid plan."
+            } finally {
+                _isSavingPrepaid.value = false
             }
         }
     }

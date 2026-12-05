@@ -1,9 +1,6 @@
 package com.spendly.tracker.presentation.transactions
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -46,11 +43,11 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.AnnotatedString
@@ -69,19 +66,27 @@ import com.spendly.tracker.data.database.entity.GoalEntity
 import com.spendly.tracker.data.database.entity.LoanDirection
 import com.spendly.tracker.data.database.entity.LoanEntity
 import com.spendly.tracker.data.database.entity.PrepaidExpenseEntity
-import com.spendly.tracker.data.database.entity.PrepaidExpenseStatus
+import com.spendly.tracker.data.repository.canTrackAsPrepaid
+import com.spendly.tracker.domain.model.observePrepaidDate
+import com.spendly.tracker.presentation.prepaid.PrepaidCoverageInput
+import com.spendly.tracker.presentation.prepaid.PrepaidPlanCard
+import com.spendly.tracker.presentation.prepaid.PrepaidSetupSheet
 import com.spendly.tracker.data.database.entity.ProfileEntity
 import com.spendly.tracker.data.database.entity.TransactionEntity
 import com.spendly.tracker.data.database.entity.TransactionGroupEntity
 import com.spendly.tracker.data.database.entity.TransactionType
 import com.spendly.tracker.data.database.entity.TransferKind
+import com.spendly.tracker.domain.model.Beneficiary
+import com.spendly.tracker.domain.model.Recurrence
+import com.spendly.tracker.domain.model.SpendingFlexibility
+import com.spendly.tracker.domain.model.SpendingNature
 import com.spendly.tracker.presentation.add.PaymentChannel
 import com.spendly.tracker.ui.LocalNavAnimatedVisibilityScope
 import com.spendly.tracker.ui.LocalSharedTransitionScope
 import com.spendly.tracker.ui.components.BrandIcon
+import com.spendly.tracker.ui.components.CategoryIcon
 import com.spendly.tracker.ui.components.CategoryChip
 import com.spendly.tracker.ui.components.CategoryDot
-import com.spendly.tracker.ui.components.CustomTitleTopAppBar
 import com.spendly.tracker.ui.components.GroupedListItem
 import com.spendly.tracker.ui.components.ListItemPosition
 import com.spendly.tracker.ui.components.SpendlyCard
@@ -99,11 +104,9 @@ import dev.chrisbanes.haze.hazeSource
 import com.spendly.tracker.utils.formatAmount
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
-import java.math.RoundingMode
+import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.YearMonth
 import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 // Reusable filled field colors for edit mode
@@ -447,6 +450,9 @@ fun TransactionDetailScreen(
     onFindSimilar: (String) -> Unit = {},
     onNavigateToTransactionDetail: (Long) -> Unit = {},
     onMerchantClick: (String) -> Unit = {},
+    onCreateSmartRule: (Long) -> Unit,
+    onOpenPrepaidPlan: (Long) -> Unit = {},
+    onSaved: () -> Unit = {},
     viewModel: TransactionDetailViewModel = hiltViewModel()
 ) {
     val transaction by viewModel.transaction.collectAsStateWithLifecycle()
@@ -483,6 +489,7 @@ fun TransactionDetailScreen(
     val refundCandidates by viewModel.refundCandidates.collectAsStateWithLifecycle()
     val refundSearchResults by viewModel.refundSearchResults.collectAsStateWithLifecycle()
     val recentPersonNames by viewModel.recentPersonNames.collectAsStateWithLifecycle()
+    val refundOriginal by viewModel.refundOriginal.collectAsStateWithLifecycle()
 
     // Goal state
     val showLinkGoalSheet by viewModel.showLinkGoalSheet.collectAsStateWithLifecycle()
@@ -506,6 +513,7 @@ fun TransactionDetailScreen(
     // Show success snackbar
     LaunchedEffect(saveSuccess) {
         if (saveSuccess) {
+            onSaved()
             scope.launch {
                 snackbarHostState.showSnackbar("Transaction updated successfully")
                 viewModel.clearSaveSuccess()
@@ -574,63 +582,140 @@ fun TransactionDetailScreen(
         }
     }
 
-    val scrollBehaviorSmall = TopAppBarDefaults.pinnedScrollBehavior()
-    val scrollBehaviorLarge = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val hazeState = remember { HazeState() }
+    var moreMenuExpanded by remember { mutableStateOf(false) }
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehaviorLarge.nestedScrollConnection),
+        modifier = Modifier,
         containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        floatingActionButton = {
-            if (!isEditMode && transaction != null) {
-                FloatingActionButton(
-                    onClick = { viewModel.enterEditMode() },
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Edit,
-                        contentDescription = "Edit Transaction"
-                    )
-                }
-            }
-        },
         topBar = {
-            CustomTitleTopAppBar(
-                scrollBehaviorSmall = scrollBehaviorSmall,
-                scrollBehaviorLarge = scrollBehaviorLarge,
-                title = if (isEditMode) "Edit Transaction" else "Transaction Details",
-                hasBackButton = true,
-                hasActionButton = !isEditMode && transaction != null,
-                navigationContent = {
+            TopAppBar(
+                title = {
+                    if (isEditMode) {
+                        Text("Edit Transaction")
+                    }
+                },
+                navigationIcon = {
                     IconButton(onClick = {
-                        if (isEditMode) {
-                            viewModel.cancelEdit()
-                        } else {
-                            onNavigateBack()
-                        }
+                        if (isEditMode) viewModel.cancelEdit() else onNavigateBack()
                     }) {
                         Icon(
                             if (isEditMode) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = if (isEditMode) "Cancel" else "Back"
+                            contentDescription = if (isEditMode) "Cancel" else "Back",
                         )
                     }
                 },
-                actionContent = {
-                    transaction?.let {
-                        if (!isEditMode) {
-                            IconButton(onClick = { viewModel.showDeleteDialog() }) {
-                                Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = "Delete Transaction",
-                                    tint = MaterialTheme.colorScheme.error
+                actions = {
+                    if (!isEditMode && transaction != null) {
+                        IconButton(onClick = { viewModel.enterEditMode() }) {
+                            Icon(Icons.Default.Edit, contentDescription = "Edit transaction")
+                        }
+                        Box {
+                            IconButton(onClick = { moreMenuExpanded = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More options")
+                            }
+                            DropdownMenu(
+                                expanded = moreMenuExpanded,
+                                onDismissRequest = { moreMenuExpanded = false },
+                            ) {
+                                val activeTransaction = transaction
+                                if (activeTransaction != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.create_smart_rule)) },
+                                        leadingIcon = { Icon(Icons.Default.AutoAwesome, null) },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            onCreateSmartRule(activeTransaction.id)
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(stringResource(
+                                                if (activeTransaction.isExcludedFromTracking) R.string.home_transaction_include
+                                                else R.string.home_transaction_exclude,
+                                            ))
+                                        },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            viewModel.updateExcludedFromTracking(!activeTransaction.isExcludedFromTracking)
+                                        },
+                                    )
+                                    if (activeTransaction.transactionType == TransactionType.INCOME) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(if (refundOriginal == null) "Link as refund" else "Unlink refund")
+                                            },
+                                            leadingIcon = { Icon(Icons.Default.Link, null) },
+                                            onClick = {
+                                                moreMenuExpanded = false
+                                                if (refundOriginal == null) viewModel.showLinkRefundSheet()
+                                                else viewModel.unlinkRefund()
+                                            },
+                                        )
+                                    }
+                                    if (loan == null) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    if (activeTransaction.transactionType == TransactionType.INCOME) {
+                                                        "Track as borrowed"
+                                                    } else "Track as lent"
+                                                )
+                                            },
+                                            leadingIcon = { Icon(Icons.Default.SwapHoriz, null) },
+                                            onClick = {
+                                                moreMenuExpanded = false
+                                                viewModel.showMarkAsLoanSheet()
+                                            },
+                                        )
+                                    } else {
+                                        loan?.let { linkedLoan ->
+                                            DropdownMenuItem(
+                                                text = { Text("View loan") },
+                                                leadingIcon = { Icon(Icons.Default.SwapHoriz, null) },
+                                                onClick = {
+                                                    moreMenuExpanded = false
+                                                    onNavigateToLoanDetail(linkedLoan.id)
+                                                },
+                                            )
+                                        }
+                                    }
+                                    if (
+                                        prepaidPlan == null &&
+                                        activeTransaction.canTrackAsPrepaid()
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Mark as subscription") },
+                                            leadingIcon = { Icon(Icons.Default.EventRepeat, null) },
+                                            onClick = {
+                                                moreMenuExpanded = false
+                                                viewModel.showMarkAsSubscriptionChooserSheet()
+                                            },
+                                        )
+                                    }
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Delete transaction") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                        )
+                                    },
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        viewModel.showDeleteDialog()
+                                    },
                                 )
                             }
                         }
                     }
                 },
-                hazeState = hazeState
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
             )
         }
     ) { paddingValues ->
@@ -648,6 +733,7 @@ fun TransactionDetailScreen(
                 hasSplits = hasSplits,
                 loan = loan,
                 prepaidPlan = prepaidPlan,
+                onOpenPrepaidPlan = onOpenPrepaidPlan,
                 onNavigateToLoanDetail = onNavigateToLoanDetail,
                 onFindSimilar = onFindSimilar,
                 onNavigateToTransactionDetail = onNavigateToTransactionDetail,
@@ -847,16 +933,24 @@ fun TransactionDetailScreen(
         )
     }
 
-    // Mark as Prepaid Bottom Sheet
     if (showMarkAsPrepaidSheet) {
-        MarkAsPrepaidBottomSheet(
-            transactionAmount = transaction?.amount ?: BigDecimal.ZERO,
-            transactionCurrency = transaction?.currency ?: "INR",
-            onDismiss = { viewModel.hideMarkAsPrepaidSheet() },
-            onConfirm = { totalMonths ->
-                viewModel.markTransactionAsPrepaid(totalMonths)
-            }
-        )
+        transaction?.let { payment ->
+            val isSavingPrepaid by viewModel.isSavingPrepaid.collectAsStateWithLifecycle()
+            val prepaidError by viewModel.prepaidError.collectAsStateWithLifecycle()
+            val date = payment.dateTime.toLocalDate()
+            PrepaidSetupSheet(
+                title = stringResource(R.string.prepaid_setup),
+                merchant = payment.merchantName,
+                amount = payment.amount,
+                currency = payment.currency,
+                initial = PrepaidCoverageInput(start = date),
+                paymentDate = date,
+                isSaving = isSavingPrepaid,
+                error = prepaidError,
+                onDismiss = viewModel::hideMarkAsPrepaidSheet,
+                onSave = viewModel::markTransactionAsPrepaid
+            )
+        }
     }
 
     // Split Among Goals Bottom Sheet
@@ -920,6 +1014,7 @@ private fun TransactionDetailContent(
     hasSplits: Boolean,
     loan: LoanEntity?,
     prepaidPlan: PrepaidExpenseEntity?,
+    onOpenPrepaidPlan: (Long) -> Unit,
     onNavigateToLoanDetail: (Long) -> Unit,
     onFindSimilar: (String) -> Unit,
     onNavigateToTransactionDetail: (Long) -> Unit,
@@ -978,6 +1073,7 @@ private fun TransactionDetailContent(
                     hasSplits = hasSplits,
                     loan = loan,
                     prepaidPlan = prepaidPlan,
+                    onOpenPrepaidPlan = onOpenPrepaidPlan,
                     onNavigateToLoanDetail = onNavigateToLoanDetail,
                     onFindSimilar = onFindSimilar,
                     onNavigateToTransactionDetail = onNavigateToTransactionDetail,
@@ -1031,135 +1127,6 @@ private fun TransactionDetailContent(
 
 // ==================== Clean detail read-only view ====================
 
-@Composable
-private fun PrepaidPlanProgressCard(plan: PrepaidExpenseEntity) {
-    val totalMonths = plan.totalMonths.coerceAtLeast(1)
-    val currentMonth = YearMonth.now()
-    val elapsedMonths = if (plan.status == PrepaidExpenseStatus.COMPLETED) {
-        totalMonths
-    } else {
-        (ChronoUnit.MONTHS.between(YearMonth.from(plan.startDate), currentMonth) + 1)
-            .toInt()
-            .coerceIn(0, totalMonths)
-    }
-    val isCompleted = plan.status == PrepaidExpenseStatus.COMPLETED ||
-        (plan.status == PrepaidExpenseStatus.ACTIVE && elapsedMonths >= totalMonths)
-    val accentColor = when {
-        isCompleted -> MaterialTheme.colorScheme.tertiary
-        plan.status == PrepaidExpenseStatus.ACTIVE -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val statusLabel = if (isCompleted) {
-        "Completed"
-    } else {
-        plan.status.name.lowercase().replaceFirstChar { it.uppercase() }
-    }
-    val monthlyAmount = remember(plan.totalAmount, totalMonths) {
-        plan.totalAmount.divide(BigDecimal(totalMonths), 2, RoundingMode.HALF_UP)
-    }
-    val monthFormatter = remember { DateTimeFormatter.ofPattern("MMM yyyy") }
-    val progress by animateFloatAsState(
-        targetValue = (elapsedMonths.toFloat() / totalMonths).coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing),
-        label = "prepaidProgress",
-    )
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 1.dp,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(Spacing.md),
-            verticalArrangement = Arrangement.spacedBy(Spacing.md),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CalendarMonth,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = accentColor,
-                    )
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
-                ) {
-                    Text(
-                        text = "Prepaid plan",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "${plan.startDate.format(monthFormatter)} – ${plan.endDate.format(monthFormatter)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = accentColor.copy(alpha = 0.12f),
-                ) {
-                    Text(
-                        text = statusLabel,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = accentColor,
-                    )
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(progress)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(accentColor),
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "$elapsedMonths of $totalMonths months",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "${CurrencyFormatter.formatCurrency(monthlyAmount, plan.currency)}/mo",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TransactionReceipt(
@@ -1171,13 +1138,19 @@ private fun TransactionReceipt(
     hasSplits: Boolean,
     loan: LoanEntity?,
     prepaidPlan: PrepaidExpenseEntity?,
+    onOpenPrepaidPlan: (Long) -> Unit,
     onNavigateToLoanDetail: (Long) -> Unit,
     onFindSimilar: (String) -> Unit = {},
     onNavigateToTransactionDetail: (Long) -> Unit = {},
     onMerchantClick: (String) -> Unit = {},
     accountProfileId: Long? = null
 ) {
+    var inlineEditor by rememberSaveable { mutableStateOf<String?>(null) }
+    var showOrganizationMenu by rememberSaveable { mutableStateOf(false) }
     val currentGroup by viewModel.currentGroup.collectAsStateWithLifecycle()
+    val categories by viewModel.categories.collectAsStateWithLifecycle()
+    val quickTagSuggestions by viewModel.quickTagSuggestions.collectAsStateWithLifecycle()
+    val similarTransactions by viewModel.similarTransactions.collectAsStateWithLifecycle()
     val linkedGoalContribution by viewModel.linkedGoalContribution.collectAsStateWithLifecycle()
     val linkedGoalContributions by viewModel.linkedGoalContributions.collectAsStateWithLifecycle()
     val refundOriginal by viewModel.refundOriginal.collectAsStateWithLifecycle()
@@ -1195,6 +1168,12 @@ private fun TransactionReceipt(
         TransactionType.TRANSFER -> ""
         TransactionType.INVESTMENT -> ""
     }
+    // Match the list-screen behaviour: a recognised merchant keeps its logo, while
+    // an unknown merchant uses the selected category (including a custom icon).
+    val categoryIconKey = categories.firstOrNull {
+        it.name.equals(transaction.category, ignoreCase = true)
+    }?.icon
+    var showOriginalSms by remember(transaction.id) { mutableStateOf(false) }
 
     val sharedTransitionScope = LocalSharedTransitionScope.current
     val animatedVisibilityScope = LocalNavAnimatedVisibilityScope.current
@@ -1231,8 +1210,10 @@ private fun TransactionReceipt(
                 BrandIcon(
                     merchantName = transaction.merchantName,
                     modifier = heroIconModifier,
-                    size = 56.dp,
-                    showBackground = true
+                    size = 48.dp,
+                    showBackground = true,
+                    categoryOverride = transaction.category,
+                    iconKey = categoryIconKey,
                 )
 
                 Spacer(modifier = Modifier.height(Spacing.sm))
@@ -1244,7 +1225,7 @@ private fun TransactionReceipt(
                 Text(
                     text = merchantDisplay(transaction.merchantName) ?: transaction.merchantName,
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.clickable { onMerchantClick(transaction.merchantName) }
                 )
@@ -1264,7 +1245,7 @@ private fun TransactionReceipt(
                 // Amount - displayed prominently
                 Text(
                     text = "$sign${transaction.formatAmount()}",
-                    style = MaterialTheme.typography.displaySmall,
+                    style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Bold,
                     color = typeColor,
                     textAlign = TextAlign.Center
@@ -1309,409 +1290,160 @@ private fun TransactionReceipt(
                     border = null
                 )
 
-                // Loan status chip (if linked to a loan)
-                val isDarkTheme = isSystemInDarkTheme()
-                val loanColor = if (isDarkTheme) loan_dark else loan_light
-                if (loan != null) {
-                    Spacer(modifier = Modifier.height(Spacing.xs))
-                    SuggestionChip(
-                        onClick = { onNavigateToLoanDetail(loan.id) },
-                        label = {
-                            Text(
-                                text = when {
-                                    loan.direction == LoanDirection.LENT &&
-                                        transaction.transactionType == TransactionType.INCOME ->
-                                        "Repayment from ${loan.personName}"
-                                    loan.direction == LoanDirection.BORROWED &&
-                                        transaction.transactionType == TransactionType.EXPENSE ->
-                                        "Repaid to ${loan.personName}"
-                                    loan.direction == LoanDirection.LENT -> "Lent to ${loan.personName}"
-                                    else -> "Borrowed from ${loan.personName}"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        },
-                        icon = {
-                            Icon(
-                                Icons.Default.SwapHoriz,
-                                contentDescription = null,
-                                modifier = Modifier.size(Dimensions.Icon.small),
-                                tint = loanColor
-                            )
-                        },
-                        colors = SuggestionChipDefaults.suggestionChipColors(
-                            containerColor = loanColor.copy(alpha = 0.12f),
-                            labelColor = loanColor,
-                            iconContentColor = loanColor
-                        ),
-                        border = null
-                    )
+                val directionLabel = when (transaction.transactionType) {
+                    TransactionType.INCOME -> "Credit"
+                    TransactionType.EXPENSE, TransactionType.CREDIT -> "Debit"
+                    TransactionType.TRANSFER -> "Transfer"
+                    TransactionType.INVESTMENT -> "Investment"
+                }
+                Text(
+                    text = "$directionLabel · ${transaction.dateTime.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy · h:mm a"))}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = Spacing.sm),
+                )
+                if (!transaction.smsBody.isNullOrBlank()) {
+                    TextButton(
+                        onClick = { showOriginalSms = !showOriginalSms },
+                        contentPadding = PaddingValues(horizontal = Spacing.sm),
+                    ) {
+                        Text(if (showOriginalSms) "Hide original SMS" else "View original SMS")
+                    }
+                    AnimatedVisibility(visible = showOriginalSms) {
+                        Text(
+                            text = transaction.smsBody.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = Spacing.sm),
+                        )
+                    }
                 }
 
-                // Group chip (if assigned to a group)
-                val groupColor = MaterialTheme.colorScheme.tertiary
-                currentGroup?.let { group ->
-                    Spacer(modifier = Modifier.height(Spacing.xs))
-                    SuggestionChip(
-                        onClick = { viewModel.showGroupSheet() },
-                        label = {
-                            Text(
-                                text = group.name,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        },
-                        icon = {
-                            Icon(
-                                Icons.Outlined.FolderOpen,
-                                contentDescription = null,
-                                modifier = Modifier.size(Dimensions.Icon.small)
-                            )
-                        },
-                        colors = SuggestionChipDefaults.suggestionChipColors(
-                            containerColor = groupColor.copy(alpha = 0.12f),
-                            labelColor = groupColor,
-                            iconContentColor = groupColor
-                        ),
-                        border = null
-                    )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TransactionTextAction("Tag", Icons.Default.Tag) { inlineEditor = "tag" }
+            TransactionTextAction("Note", Icons.Default.Note) { inlineEditor = "note" }
+            TransactionTextAction("Group", Icons.Outlined.FolderOpen) { viewModel.showGroupSheet() }
+            Box {
+                IconButton(onClick = { showOrganizationMenu = true }) {
+                    Icon(Icons.Default.MoreHoriz, contentDescription = "More actions", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                DropdownMenu(expanded = showOrganizationMenu, onDismissRequest = { showOrganizationMenu = false }) {
+                    DropdownMenuItem(text = { Text("Link goal") }, leadingIcon = { Icon(Icons.Default.Flag, null) }, onClick = { showOrganizationMenu = false; viewModel.showLinkGoalSheet() })
                 }
             }
         }
 
-        // ── Prepaid plan progress ──
-        prepaidPlan?.let { plan ->
-            PrepaidPlanProgressCard(plan = plan)
+        when (inlineEditor) {
+            "category" -> QuickCategoryDialog(
+                selectedCategory = transaction.category,
+                categories = categories,
+                onDismiss = { inlineEditor = null },
+                onSave = { category -> viewModel.saveQuickCategory(category); inlineEditor = null },
+            )
+            "tag" -> QuickTagsDialog(
+                initialTags = transaction.tags,
+                suggestions = quickTagSuggestions,
+                onShow = viewModel::loadQuickTagSuggestions,
+                onDismiss = { inlineEditor = null },
+                onSave = { tags -> viewModel.saveQuickTags(tags); inlineEditor = null },
+            )
+            "note" -> QuickNoteDialog(
+                initialNote = transaction.description.orEmpty(),
+                onDismiss = { inlineEditor = null },
+                onSave = { note -> viewModel.saveQuickNote(note); inlineEditor = null },
+            )
         }
 
-        // ── Refund link info ──
+        // ── Similar items ──
+        if (similarTransactions.isNotEmpty()) {
+            SimilarItemsSection(
+                transactions = similarTransactions,
+                onSeeAll = { onFindSimilar(transaction.merchantName) },
+                onOpen = onNavigateToTransactionDetail,
+            )
+        }
+
+        // Transaction information sits below the action and related-item areas.
+        SectionHeaderV2(title = "Transaction details")
+        TransactionOverviewCard(
+            transaction = transaction,
+            accountProfileId = accountProfileId,
+            categoryIconKey = categoryIconKey,
+            onCategoryClick = { inlineEditor = "category" },
+        )
+        prepaidPlan?.let { plan ->
+            val today by remember { observePrepaidDate() }.collectAsStateWithLifecycle(initialValue = LocalDate.now())
+            PrepaidPlanCard(plan, today, onClick = { onOpenPrepaidPlan(plan.id) }, isPayment = true)
+        }
         refundOriginal?.let { original ->
             DetailInfoRow(
                 icon = Icons.Default.Link,
                 label = "Refund of",
-                value = "${original.merchantName} · ${CurrencyFormatter.formatCurrency(original.amount, original.currency)}"
+                value = "${original.merchantName} · ${CurrencyFormatter.formatCurrency(original.amount, original.currency)}",
             )
         }
         if (refundedAmount.signum() > 0) {
             DetailInfoRow(
                 icon = Icons.Default.Link,
                 label = "Refunded",
-                value = "${CurrencyFormatter.formatCurrency(refundedAmount, transaction.currency)} · net ${CurrencyFormatter.formatCurrency((transaction.amount - refundedAmount).max(BigDecimal.ZERO), transaction.currency)}"
+                value = "${CurrencyFormatter.formatCurrency(refundedAmount, transaction.currency)} · net ${CurrencyFormatter.formatCurrency((transaction.amount - refundedAmount).max(BigDecimal.ZERO), transaction.currency)}",
             )
         }
 
-        // ── Quick Actions ──
-        val quickActions = remember(transaction, loan, prepaidPlan, currentGroup, linkedGoalContributions, refundOriginal) {
-            buildList {
-                if (transaction.transactionType == TransactionType.INCOME) {
-                    add(
-                        TransactionQuickAction(
-                            icon = Icons.Default.Link,
-                            label = if (refundOriginal == null) "Link as refund" else "Unlink refund",
-                            onClick = {
-                                if (refundOriginal == null) viewModel.showLinkRefundSheet()
-                                else viewModel.unlinkRefund()
-                            }
-                        )
-                    )
-                }
-                if (loan == null) {
-                    add(
-                        TransactionQuickAction(
-                            icon = Icons.Default.SwapHoriz,
-                            label = if (transaction.transactionType == TransactionType.INCOME) {
-                                "Track as borrowed"
-                            } else {
-                                "Track as lent"
-                            },
-                            onClick = { viewModel.showMarkAsLoanSheet() }
-                        )
-                    )
-                }
-                if (prepaidPlan == null && !transaction.isRecurring && transaction.transactionType == TransactionType.EXPENSE) {
-                    add(
-                        TransactionQuickAction(
-                            icon = Icons.Default.EventRepeat,
-                            label = "Mark as subscription",
-                            onClick = { viewModel.showMarkAsSubscriptionChooserSheet() }
-                        )
-                    )
-                }
-                if (currentGroup == null) {
-                    add(
-                        TransactionQuickAction(
-                            icon = Icons.Outlined.FolderOpen,
-                            label = "Add to group",
-                            onClick = { viewModel.showGroupSheet() }
-                        )
-                    )
-                }
-                if (linkedGoalContributions.isEmpty()) {
-                    add(
-                        TransactionQuickAction(
-                            icon = Icons.Default.EmojiEvents,
-                            label = "Link to goal",
-                            onClick = { viewModel.showLinkGoalSheet() }
-                        )
-                    )
-                } else {
-                    val n = linkedGoalContributions.size
-                    add(
-                        TransactionQuickAction(
-                            icon = Icons.Default.EmojiEvents,
-                            label = if (n == 1) "Edit goal" else "Edit $n goals",
-                            onClick = { viewModel.showLinkGoalSheet() }
-                        )
-                    )
-                }
-            }
-        }
-        if (quickActions.isNotEmpty()) {
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val columns = when {
-                    maxWidth < 600.dp -> 2
-                    maxWidth < 840.dp -> 3
-                    else -> 4
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    quickActions.chunked(columns).forEach { rowActions ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-                        ) {
-                            rowActions.forEach { action ->
-                                Surface(
-                                    onClick = action.onClick,
-                                    enabled = action.enabled,
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainer
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-                                    ) {
-                                        Icon(
-                                            action.icon,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(Dimensions.Icon.small)
-                                        )
-                                        Text(
-                                            action.label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val similarTransactions by viewModel.similarTransactions.collectAsStateWithLifecycle()
-
+        val tags = transaction.tags.split(",").filter { it.isNotBlank() }
+        val hasAdditionalDetails = tags.isNotEmpty() ||
+            !transaction.description.isNullOrBlank() ||
+            transaction.isExcludedFromTracking ||
+            transaction.transferKind == TransferKind.CC_BILL_PAYMENT ||
+            transaction.accountNumber != null ||
+            transaction.fromAccount != null ||
+            transaction.toAccount != null ||
+            transaction.balanceAfter != null ||
+            transaction.reference != null ||
+            transaction.smsSender != null
+        if (hasAdditionalDetails) {
+            SectionHeaderV2(title = "Additional details")
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(Spacing.md)
-            ) {
-                // ── Similar Transactions Section ──
-                if (similarTransactions.isNotEmpty()) {
-                    val similarCardWidth = 160.dp
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        tonalElevation = 1.dp
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(Spacing.md)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onFindSimilar(transaction.merchantName) },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-                            ) {
-                                Icon(
-                                    Icons.Default.Search,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(Dimensions.Icon.medium),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "Similar Items",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = "See all",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Icon(
-                                    Icons.Default.ChevronRight,
-                                    contentDescription = "See all similar transactions",
-                                    modifier = Modifier.size(Dimensions.Icon.small),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(Spacing.sm))
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-                                contentPadding = PaddingValues(end = Spacing.xs),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                items(similarTransactions) { similarTxn ->
-                                    Surface(
-                                        modifier = Modifier
-                                            .width(similarCardWidth)
-                                            .clickable { onNavigateToTransactionDetail(similarTxn.id) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        tonalElevation = 2.dp
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(Spacing.sm),
-                                            verticalArrangement = Arrangement.spacedBy(Spacing.xs)
-                                        ) {
-                                            Text(
-                                                text = similarTxn.merchantName,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = CurrencyFormatter.formatCurrency(similarTxn.amount.abs(), similarTxn.currency),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = similarTxn.dateTime.format(
-                                                    DateTimeFormatter.ofPattern("MMM d")
-                                                ),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // ── Details Section ──
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Date & Time
-            DetailInfoRow(
-                icon = Icons.Default.CalendarToday,
-                label = "Date & Time",
-                value = transaction.dateTime.format(
-                    DateTimeFormatter.ofPattern("EEE, MMM d, yyyy \u00b7 h:mm a")
-                ),
-                badge = if (transaction.dateManuallyEdited) "Manually edited" else null
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-            // Category (budget) and optional tags
-            val tagCategories = transaction.tags.split(",").filter { it.isNotBlank() }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = Spacing.sm),
-                verticalAlignment = Alignment.Top
-            ) {
-                Icon(
-                    Icons.Default.Category,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .padding(end = Spacing.sm)
-                        .size(Dimensions.Icon.medium),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .padding(horizontal = Spacing.md)
+        ) {
+            // Category appears in the overview card. Keep existing tags here.
+            if (tags.isNotEmpty()) {
+                Text(
+                    text = "Tags",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = Spacing.md),
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (hasSplits && splits.isNotEmpty()) "Categories (split)"
-                            else "Budget category",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                        if (hasSplits && splits.isNotEmpty()) {
-                            SuggestionChip(
-                                onClick = {},
-                                label = { Text("Split (${splits.size} categories)", style = MaterialTheme.typography.bodyMedium) },
-                                border = null,
-                                colors = SuggestionChipDefaults.suggestionChipColors(
-                                    containerColor = MaterialTheme.colorScheme.secondaryContainer
-                                )
-                            )
-                        } else {
-                            SuggestionChip(
-                                onClick = {},
-                                label = { Text(transaction.category, style = MaterialTheme.typography.bodyMedium) },
-                                border = null,
-                                colors = SuggestionChipDefaults.suggestionChipColors(
-                                    containerColor = MaterialTheme.colorScheme.secondaryContainer
-                                )
-                            )
-                        }
-                    }
-                    if (tagCategories.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(Spacing.sm))
-                        Text(
-                            text = "Tags",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                            tagCategories.forEach { catName ->
-                                SuggestionChip(
-                                    onClick = {},
-                                    label = { Text(catName, style = MaterialTheme.typography.bodyMedium) },
-                                    border = null,
-                                    colors = SuggestionChipDefaults.suggestionChipColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                                    )
-                                )
-                            }
-                        }
-                        Text(
-                            text = "Tags are for organization only and do not affect budgets.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 4.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    modifier = Modifier.padding(bottom = Spacing.sm),
+                ) {
+                    tags.forEach { tag ->
+                        SuggestionChip(
+                            onClick = {},
+                            label = { Text(tag, style = MaterialTheme.typography.bodyMedium) },
+                            border = null,
+                            colors = SuggestionChipDefaults.suggestionChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ),
                         )
                     }
                 }
-            }
-
-            // Bank
-            transaction.bankName?.let {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                DetailInfoRow(
-                    icon = Icons.Default.AccountBalance,
-                    label = "Bank",
-                    value = it
-                )
             }
 
             // Description
@@ -1721,16 +1453,6 @@ private fun TransactionReceipt(
                     icon = Icons.Default.Description,
                     label = "Description",
                     value = it
-                )
-            }
-
-            // Recurring
-            if (transaction.isRecurring) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                DetailInfoRow(
-                    icon = Icons.Default.Repeat,
-                    label = "Status",
-                    value = "Recurring"
                 )
             }
 
@@ -1760,16 +1482,6 @@ private fun TransactionReceipt(
                     )
                 }
             }
-
-            // Classification
-            val effectiveProfileId = transaction.profileId ?: accountProfileId
-            val isEffectivelyBusiness = effectiveProfileId == ProfileEntity.BUSINESS_ID
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            DetailInfoRow(
-                icon = if (isEffectivelyBusiness) Icons.Default.Business else Icons.Default.Person,
-                label = "Classification",
-                value = if (isEffectivelyBusiness) "Business" else "Personal"
-            )
 
             // Account info
             if (transaction.fromAccount != null && transaction.toAccount != null) {
@@ -1839,6 +1551,7 @@ private fun TransactionReceipt(
                     value = it
                 )
             }
+            }
         }
 
         // ── Receipt Section ──
@@ -1894,16 +1607,167 @@ private fun TransactionReceipt(
             }
         }
 
-        // ── SMS Section ──
-        if (!transaction.smsBody.isNullOrBlank()) {
-            ExpandableSmsSection(smsBody = transaction.smsBody)
-        }
-
         // ── Split Breakdown ──
         if (hasSplits && splits.isNotEmpty()) {
             SplitBreakdownCard(
                 splits = splits,
                 currency = transaction.currency
+            )
+        }
+    }
+}
+
+@Composable
+private fun SimilarItemsSection(
+    transactions: List<TransactionEntity>,
+    onSeeAll: () -> Unit,
+    onOpen: (Long) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(modifier = Modifier.padding(Spacing.md)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onSeeAll),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                Icon(Icons.Default.Search, null, modifier = Modifier.size(Dimensions.Icon.medium), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Similar Items", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text("See all", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Default.ChevronRight, null, modifier = Modifier.size(Dimensions.Icon.small), tint = MaterialTheme.colorScheme.primary)
+            }
+            Spacer(Modifier.height(Spacing.xs))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                items(transactions.take(5)) { item ->
+                    Surface(
+                        modifier = Modifier.width(144.dp).clickable { onOpen(item.id) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Column(Modifier.padding(Spacing.sm)) {
+                            Text(item.merchantName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(CurrencyFormatter.formatCurrency(item.amount.abs(), item.currency), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                            Text(item.dateTime.format(DateTimeFormatter.ofPattern("MMM d")), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransactionOverviewCard(
+    transaction: TransactionEntity,
+    accountProfileId: Long?,
+    categoryIconKey: String?,
+    onCategoryClick: () -> Unit,
+) {
+    val effectiveProfileId = transaction.profileId ?: accountProfileId
+    val profileLabel = buildList {
+        add(if (effectiveProfileId == ProfileEntity.BUSINESS_ID) "Business" else "Personal")
+        if (transaction.isRecurring) add("Recurring")
+    }.joinToString(" · ")
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
+    ) {
+        Column {
+            TransactionOverviewRow(
+                label = "Category",
+                value = transaction.category,
+                onClick = onCategoryClick,
+                leading = {
+                    CategoryIcon(
+                        category = transaction.category,
+                        iconKey = categoryIconKey,
+                        size = 22.dp,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
+            transaction.bankName?.let { bankName ->
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                    modifier = Modifier.padding(start = 52.dp),
+                )
+                TransactionOverviewRow(
+                    label = "Bank",
+                    value = bankName,
+                    leading = {
+                        Icon(
+                            Icons.Default.AccountBalance,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                )
+            }
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                modifier = Modifier.padding(start = 52.dp),
+            )
+            TransactionOverviewRow(
+                label = "Profile",
+                value = profileLabel,
+                leading = {
+                    Icon(
+                        Icons.Default.Tune,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransactionOverviewRow(
+    label: String,
+    value: String,
+    onClick: (() -> Unit)? = null,
+    leading: @Composable () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = Spacing.md, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+    ) {
+        Box(modifier = Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+            leading()
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (onClick != null) {
+            Icon(
+                Icons.Default.ChevronRight,
+                contentDescription = "Change $label",
+                modifier = Modifier.size(Dimensions.Icon.small),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -1915,6 +1779,15 @@ private data class TransactionQuickAction(
     val onClick: () -> Unit,
     val enabled: Boolean = true
 )
+
+@Composable
+private fun TransactionTextAction(label: String, icon: ImageVector, onClick: () -> Unit) {
+    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = Spacing.sm, vertical = Spacing.xs)) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(Dimensions.Icon.small))
+        Spacer(Modifier.width(Spacing.xs))
+        Text(label, style = MaterialTheme.typography.labelLarge)
+    }
+}
 
 @Composable
 private fun DetailInfoRow(
@@ -1937,11 +1810,11 @@ private fun DetailInfoRow(
             modifier = Modifier.size(Dimensions.Icon.medium),
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (badge != null) {
                 Text(
@@ -1951,14 +1824,97 @@ private fun DetailInfoRow(
                 )
             }
         }
-        Spacer(modifier = Modifier.weight(1f))
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
         )
     }
+}
+
+@Composable
+private fun QuickTagsDialog(
+    initialTags: String,
+    suggestions: List<String>,
+    onShow: () -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (List<String>) -> Unit,
+) {
+    var text by remember(initialTags) { mutableStateOf(initialTags.replace(",", ", ")) }
+    LaunchedEffect(Unit) { onShow() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Tags") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                TextField(value = text, onValueChange = { text = it }, label = { Text("Separate tags with commas") }, singleLine = true)
+                if (suggestions.isNotEmpty()) {
+                    Text("Existing tags", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                        suggestions.take(12).forEach { tag ->
+                            FilterChip(selected = text.split(",").any { it.trim().equals(tag, true) }, onClick = {
+                                val selected = text.split(",").map(String::trim).filter(String::isNotBlank)
+                                text = if (tag in selected) selected.filter { it != tag }.joinToString(", ") else (selected + tag).joinToString(", ")
+                            }, label = { Text(tag) })
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(text.split(",")) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun QuickCategoryDialog(
+    selectedCategory: String,
+    categories: List<CategoryEntity>,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Category") },
+        text = {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                categories.forEach { category ->
+                    FilterChip(
+                        selected = category.name == selectedCategory,
+                        onClick = { onSave(category.name) },
+                        label = { Text(category.name) },
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+    )
+}
+
+@Composable
+private fun QuickNoteDialog(
+    initialNote: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var text by remember(initialNote) { mutableStateOf(initialNote) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Note") },
+        text = {
+            TextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("Add a note") },
+                minLines = 3,
+            )
+        },
+        confirmButton = { TextButton(onClick = { onSave(text) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -2482,6 +2438,11 @@ private fun EditableExtractedInfoCard(
                             modifier = Modifier.padding(top = Spacing.xs),
                         )
                     }
+                    // Income and refunds are not spending, so the spend
+                    // classification editor would only add noise there.
+                    if (transaction.transactionType != TransactionType.INCOME) {
+                        ClassificationOverrideSection(viewModel = viewModel)
+                    }
                 }
             }
         }
@@ -2861,6 +2822,176 @@ private fun CategoryMultiSelect(
         }
     }
 }
+
+/**
+ * Lets the user correct the four inferred classification dimensions.
+ *
+ * A value picked here is stored on the transaction, so it survives save and any
+ * later reparse. "Reset" removes the overrides and brings back the classifier's
+ * suggestion.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ClassificationOverrideSection(viewModel: TransactionDetailViewModel) {
+    val state by viewModel.classificationEditState.collectAsStateWithLifecycle()
+    val classification = state ?: return
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = Spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+    ) {
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = Spacing.sm),
+            thickness = Dimensions.Component.dividerThickness,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Classification",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Used by analytics and the AI brief. Applies to this transaction.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (classification.hasOverrides) {
+                TextButton(onClick = { viewModel.resetClassificationOverrides() }) {
+                    Icon(
+                        Icons.Default.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(Dimensions.Icon.small),
+                    )
+                    Spacer(modifier = Modifier.width(Spacing.xs))
+                    Text("Reset")
+                }
+            }
+        }
+
+        ClassificationDropdown(
+            label = "Spending nature",
+            value = classification.nature,
+            options = SpendingNature.entries,
+            valueLabel = { it.label },
+            overridden = classification.natureOverridden,
+            onSelected = viewModel::updateSpendingNature,
+        )
+        ClassificationDropdown(
+            label = "Flexibility",
+            value = classification.flexibility,
+            options = SpendingFlexibility.entries,
+            valueLabel = { it.label },
+            overridden = classification.flexibilityOverridden,
+            onSelected = viewModel::updateSpendingFlexibility,
+        )
+        ClassificationDropdown(
+            label = "Beneficiary",
+            value = classification.beneficiary,
+            options = Beneficiary.entries,
+            valueLabel = { it.label },
+            overridden = classification.beneficiaryOverridden,
+            onSelected = viewModel::updateBeneficiary,
+        )
+        ClassificationDropdown(
+            label = "Recurrence",
+            value = classification.recurrence,
+            options = Recurrence.entries,
+            valueLabel = { it.label },
+            overridden = classification.recurrenceOverridden,
+            onSelected = viewModel::updateRecurrence,
+        )
+
+        val suggested = listOf(
+            classification.inferredNature.label,
+            classification.inferredFlexibility.label,
+            classification.inferredBeneficiary.label,
+            classification.inferredRecurrence.label,
+        ).joinToString(" · ") { classificationLabel(it) }
+        Text(
+            text = "Suggested: $suggested",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        classification.subcategory?.let { subcategory ->
+            Text(
+                text = "Subcategory: ${classificationLabel(subcategory)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T> ClassificationDropdown(
+    label: String,
+    value: T,
+    options: List<T>,
+    valueLabel: (T) -> String,
+    overridden: Boolean,
+    onSelected: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+    ) {
+        OutlinedTextField(
+            value = classificationLabel(valueLabel(value)),
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            supportingText = if (overridden) {
+                { Text("Custom", style = MaterialTheme.typography.labelSmall) }
+            } else {
+                null
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable),
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(classificationLabel(valueLabel(option))) },
+                    onClick = {
+                        onSelected(option)
+                        expanded = false
+                    },
+                    leadingIcon = if (option == value) {
+                        {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(Dimensions.Icon.small),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun classificationLabel(value: String): String =
+    value.replace('_', ' ').replaceFirstChar { it.uppercase() }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -3407,83 +3538,12 @@ private fun MarkAsSubscriptionChooserBottomSheet(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Prepaid", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                         Text(
-                            "One payment, covers several months — e.g. annual insurance",
+                            "An upfront payment that covers a set period",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-// ==================== Mark as Prepaid Bottom Sheet ====================
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun MarkAsPrepaidBottomSheet(
-    transactionAmount: BigDecimal,
-    transactionCurrency: String,
-    onDismiss: () -> Unit,
-    onConfirm: (totalMonths: Int) -> Unit
-) {
-    var totalMonths by remember { mutableIntStateOf(6) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val monthlyAmount = transactionAmount.divide(BigDecimal(totalMonths), 2, java.math.RoundingMode.HALF_UP)
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        dragHandle = { BottomSheetDefaults.DragHandle() }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Dimensions.Padding.content)
-                .padding(bottom = Spacing.xl)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(Spacing.md)
-        ) {
-            Text(
-                text = "Mark as prepaid: ${CurrencyFormatter.formatCurrency(transactionAmount, transactionCurrency)}",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = "This still counts as today's spend in full. This just tracks the plan's progress and its monthly/yearly equivalent cost, shown on the Subscriptions screen.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Text(
-                text = "Spread over $totalMonths months",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                listOf(3, 6, 12, 24).forEach { months ->
-                    FilterChip(
-                        selected = totalMonths == months,
-                        onClick = { totalMonths = months },
-                        label = { Text("$months") }
-                    )
-                }
-            }
-
-            Text(
-                text = "≈ ${CurrencyFormatter.formatCurrency(monthlyAmount, transactionCurrency)} / month",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-
-            Button(
-                onClick = { onConfirm(totalMonths) },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(Dimensions.Icon.small))
-                Spacer(modifier = Modifier.width(Spacing.xs))
-                Text("Confirm")
             }
         }
     }

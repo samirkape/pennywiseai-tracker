@@ -1,5 +1,9 @@
 package com.spendly.tracker.data.repository
 
+import android.content.Context
+import android.util.Log
+import androidx.room.withTransaction
+import com.spendly.tracker.data.database.SpendlyDatabase
 import com.spendly.tracker.data.database.dao.PrepaidAllocationDao
 import com.spendly.tracker.data.database.dao.PrepaidAllocationWithCurrency
 import com.spendly.tracker.data.database.dao.PrepaidExpenseDao
@@ -10,28 +14,42 @@ import com.spendly.tracker.data.database.entity.PrepaidExpenseEntity
 import com.spendly.tracker.data.database.entity.PrepaidExpenseStatus
 import com.spendly.tracker.data.database.entity.TransactionEntity
 import com.spendly.tracker.data.database.entity.TransactionType
+import com.spendly.tracker.domain.model.PrepaidCoverage
+import com.spendly.tracker.domain.model.observePrepaidDate
 import com.spendly.tracker.domain.usecase.ComputePrepaidAllocationScheduleUseCase
+import com.spendly.tracker.worker.PrepaidRenewalReminderWorker
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class PrepaidExpenseRepository @Inject constructor(
+    private val database: SpendlyDatabase,
     private val prepaidExpenseDao: PrepaidExpenseDao,
     private val prepaidAllocationDao: PrepaidAllocationDao,
     private val transactionDao: TransactionDao,
-    private val computeScheduleUseCase: ComputePrepaidAllocationScheduleUseCase
+    private val computeScheduleUseCase: ComputePrepaidAllocationScheduleUseCase,
+    @ApplicationContext private val context: Context
 ) {
 
-    fun getActivePlans(): Flow<List<PrepaidExpenseEntity>> = prepaidExpenseDao.getActivePrepaidExpenses()
+    fun getActivePlans(): Flow<List<PrepaidExpenseEntity>> =
+        prepaidExpenseDao.getActivePrepaidExpenses().combine(observePrepaidDate()) { plans, today ->
+            plans.filter { today in it.startDate..it.endDate }
+        }
 
     fun getAllPlans(): Flow<List<PrepaidExpenseEntity>> = prepaidExpenseDao.getAllPrepaidExpenses()
 
     fun getPlanByIdFlow(id: Long): Flow<PrepaidExpenseEntity?> = prepaidExpenseDao.getByIdFlow(id)
+
+    fun getPlanForPayment(transactionId: Long): Flow<PrepaidExpenseEntity?> =
+        prepaidExpenseDao.getByTransactionIdFlow(transactionId)
 
     suspend fun getPlanById(id: Long): PrepaidExpenseEntity? = prepaidExpenseDao.getById(id)
 
@@ -55,108 +73,113 @@ class PrepaidExpenseRepository @Inject constructor(
             YearMonth.from(start).toString(), YearMonth.from(end).toString()
         )
 
-    /**
-     * Creates the plan: inserts the real payment as a TransactionEntity flagged
-     * The payment counts as a normal EXPENSE transaction on its real date, same as any
-     * other transaction — cash flow and all spend reports (Today, Analytics, Budgets,
-     * Home) see the full amount on the day it happened. The generated
-     * PrepaidAllocationEntity schedule is not counted as spend anywhere; it only powers
-     * the plan's progress display and its monthly/yearly equivalent-cost figure shown on
-     * the Subscriptions screen for planning purposes.
-     */
+    /** Records the full expense on the payment date and tracks its coverage separately. */
     suspend fun createPlan(
         merchantName: String,
         category: String,
         totalAmount: BigDecimal,
         currency: String,
-        startDate: LocalDate,
-        totalMonths: Int,
+        coverage: PrepaidCoverage,
         paymentDateTime: LocalDateTime,
         accountNumber: String?,
         notes: String?
-    ): Long {
-        val transactionId = transactionDao.insertTransaction(
-            TransactionEntity(
-                amount = totalAmount,
-                merchantName = merchantName,
-                category = category,
-                transactionType = TransactionType.EXPENSE,
-                dateTime = paymentDateTime,
-                accountNumber = accountNumber,
-                transactionHash = "",
-                currency = currency,
-                description = notes
-            )
+    ): Long = database.withTransaction {
+        validateCoverage(coverage)
+        require(totalAmount > BigDecimal.ZERO) { "Enter a positive payment amount." }
+        val transaction = TransactionEntity(
+            amount = totalAmount,
+            merchantName = merchantName,
+            category = category,
+            transactionType = TransactionType.EXPENSE,
+            dateTime = paymentDateTime,
+            accountNumber = accountNumber,
+            transactionHash = UUID.randomUUID().toString(),
+            currency = currency,
+            description = notes
         )
+        val transactionId = transactionDao.insertTransaction(transaction)
+        check(transactionId > 0) { "Couldn’t record the payment." }
+        linkPlan(transaction.copy(id = transactionId), coverage, notes)
+    }.also { refreshRenewalAlerts() }
 
-        val endDate = YearMonth.from(startDate).plusMonths((totalMonths - 1).toLong()).atEndOfMonth()
+    suspend fun createPlanFromTransaction(
+        transactionId: Long,
+        coverage: PrepaidCoverage
+    ): Long = database.withTransaction {
+        validateCoverage(coverage)
+        val transaction = requireNotNull(transactionDao.getTransactionById(transactionId)) {
+            "This payment is no longer available."
+        }
+        require(transaction.canTrackAsPrepaid()) { "Choose an eligible expense." }
+        require(prepaidExpenseDao.getByTransactionId(transactionId) == null) {
+            "This payment already has a prepaid plan."
+        }
+        linkPlan(transaction, coverage, null)
+    }.also { refreshRenewalAlerts() }
+
+    private fun refreshRenewalAlerts() {
+        runCatching { PrepaidRenewalReminderWorker.enqueueCleanup(context) }
+            .onFailure { Log.w("PrepaidExpenseRepository", "Could not schedule renewal alert cleanup", it) }
+    }
+
+    private suspend fun linkPlan(
+        transaction: TransactionEntity,
+        coverage: PrepaidCoverage,
+        notes: String?
+    ): Long {
         val planId = prepaidExpenseDao.insert(
             PrepaidExpenseEntity(
-                sourceTransactionId = transactionId,
-                merchantName = merchantName,
-                category = category,
-                totalAmount = totalAmount,
-                currency = currency,
-                startDate = startDate,
-                totalMonths = totalMonths,
-                endDate = endDate,
-                notes = notes
+                sourceTransactionId = transaction.id,
+                merchantName = transaction.merchantName,
+                category = transaction.category,
+                totalAmount = transaction.amount,
+                currency = transaction.currency,
+                startDate = coverage.start,
+                totalMonths = coverage.calendarMonths,
+                endDate = coverage.end,
+                notes = notes,
+                profileId = transaction.profileId,
+                exactCoverage = true
             )
         )
-
-        transactionDao.updateTransaction(
-            transactionDao.getTransactionById(transactionId)!!.copy(prepaidExpenseId = planId)
-        )
-
-        insertScheduleFrom(planId, totalAmount, startDate, totalMonths, category)
+        transactionDao.updateTransaction(transaction.copy(prepaidExpenseId = planId))
+        insertScheduleFrom(planId, transaction.amount, coverage.start, coverage.calendarMonths, transaction.category)
         return planId
     }
 
-    /**
-     * Converts an existing transaction (e.g. one auto-parsed from an SMS) into a
-     * prepaid plan retroactively, instead of creating a brand-new payment. Reuses the
-     * transaction's own amount/merchant/category/currency/date. The transaction keeps
-     * counting as normal spend on its real date — only the plan's own progress display
-     * and equivalent-cost figure are derived from the generated allocation schedule.
-     */
-    suspend fun createPlanFromTransaction(
-        transactionId: Long,
-        totalMonths: Int,
-        category: String? = null,
-        notes: String? = null
-    ): Long {
-        val transaction = transactionDao.getTransactionById(transactionId)
-            ?: throw IllegalArgumentException("Transaction $transactionId not found")
-        // A stale link (plan deleted, or pointing at a plan sourced from another payment) must not block conversion.
-        val linkedPlan = transaction.prepaidExpenseId?.let { prepaidExpenseDao.getById(it) }
-        require(linkedPlan == null || linkedPlan.sourceTransactionId != transactionId) {
-            "Transaction is already part of a prepaid plan"
+    private fun validateCoverage(coverage: PrepaidCoverage) {
+        require(coverage.isValid) { "Choose coverage between one day and 120 months." }
+    }
+
+    suspend fun updateCoverage(planId: Long, coverage: PrepaidCoverage) = database.withTransaction {
+        validateCoverage(coverage)
+        val plan = requireNotNull(prepaidExpenseDao.getById(planId)) { "This plan is no longer available." }
+        require(plan.status == PrepaidExpenseStatus.ACTIVE || plan.status == PrepaidExpenseStatus.COMPLETED) {
+            "Coverage can only be edited for current or expired plans."
         }
+        if (coverage.start == plan.startDate && coverage.end == plan.endDate) return@withTransaction
 
-        val startDate = transaction.dateTime.toLocalDate()
-        val effectiveCategory = category ?: transaction.category
-        val endDate = YearMonth.from(startDate).plusMonths((totalMonths - 1).toLong()).atEndOfMonth()
-
-        val planId = prepaidExpenseDao.insert(
-            PrepaidExpenseEntity(
-                sourceTransactionId = transactionId,
-                merchantName = transaction.merchantName,
-                category = effectiveCategory,
-                totalAmount = transaction.amount,
-                currency = transaction.currency,
-                startDate = startDate,
-                totalMonths = totalMonths,
-                endDate = endDate,
-                notes = notes
+        prepaidAllocationDao.deleteAllForPlan(planId)
+        insertScheduleFrom(planId, plan.totalAmount, coverage.start, coverage.calendarMonths, plan.category)
+        prepaidExpenseDao.update(
+            plan.copy(
+                startDate = coverage.start,
+                endDate = coverage.end,
+                totalMonths = coverage.calendarMonths,
+                status = PrepaidExpenseStatus.ACTIVE,
+                updatedAt = LocalDateTime.now(),
+                exactCoverage = true
             )
         )
+    }
 
-        transactionDao.updateTransaction(
-            transaction.copy(prepaidExpenseId = planId)
-        )
-
-        insertScheduleFrom(planId, transaction.amount, startDate, totalMonths, effectiveCategory)
-        return planId
+    suspend fun removeTracking(planId: Long) = database.withTransaction {
+        val plan = prepaidExpenseDao.getById(planId) ?: return@withTransaction
+        val payment = transactionDao.getTransactionById(plan.sourceTransactionId)
+        if (payment?.prepaidExpenseId == planId) {
+            transactionDao.updateTransaction(payment.copy(prepaidExpenseId = null))
+        }
+        prepaidExpenseDao.deleteById(planId)
     }
 
     private suspend fun insertScheduleFrom(
@@ -184,69 +207,6 @@ class PrepaidExpenseRepository @Inject constructor(
         )
     }
 
-    /**
-     * Edits the plan. If no month has elapsed yet, the whole schedule is regenerated.
-     * If some months have already elapsed, past rows are untouched and only rows for
-     * the current month onward are replaced, spreading (new total - already recognized)
-     * over (new total months - months elapsed). The linked payment transaction's
-     * amount/date/category are updated in step.
-     */
-    suspend fun updatePlan(
-        planId: Long,
-        newMerchantName: String,
-        newCategory: String,
-        newTotalAmount: BigDecimal,
-        newStartDate: LocalDate,
-        newTotalMonths: Int
-    ) {
-        val plan = prepaidExpenseDao.getById(planId) ?: return
-        val currentMonth = YearMonth.now()
-        val newEndDate = YearMonth.from(newStartDate).plusMonths((newTotalMonths - 1).toLong()).atEndOfMonth()
-
-        if (currentMonth < YearMonth.from(plan.startDate)) {
-            // Nothing has elapsed yet — safe to fully regenerate.
-            prepaidAllocationDao.deleteAllForPlan(planId)
-            insertScheduleFrom(planId, newTotalAmount, newStartDate, newTotalMonths, newCategory)
-        } else {
-            val pastAllocations = prepaidAllocationDao.getAllocationsForPlanSync(planId)
-                .filter { it.status != PrepaidAllocationStatus.REVERSED && YearMonth.parse(it.periodYearMonth) < currentMonth }
-            val recognizedSoFar = pastAllocations.fold(BigDecimal.ZERO) { acc, a -> acc + a.allocatedAmount }
-            val monthsElapsed = pastAllocations.size
-            val remainingMonths = (newTotalMonths - monthsElapsed).coerceAtLeast(0)
-            val remainingAmount = (newTotalAmount - recognizedSoFar).coerceAtLeast(BigDecimal.ZERO)
-
-            prepaidAllocationDao.deleteAllocationsFrom(planId, currentMonth.toString())
-            if (remainingMonths > 0) {
-                insertScheduleFrom(planId, remainingAmount, currentMonth.atDay(1), remainingMonths, newCategory)
-            } else if (remainingAmount > BigDecimal.ZERO) {
-                // Not enough future months left for the new total — true-up in the current month.
-                insertScheduleFrom(planId, remainingAmount, currentMonth.atDay(1), 1, newCategory)
-            }
-        }
-
-        prepaidExpenseDao.update(
-            plan.copy(
-                merchantName = newMerchantName,
-                category = newCategory,
-                totalAmount = newTotalAmount,
-                startDate = newStartDate,
-                totalMonths = newTotalMonths,
-                endDate = newEndDate,
-                updatedAt = LocalDateTime.now()
-            )
-        )
-
-        transactionDao.getTransactionById(plan.sourceTransactionId)?.let { transaction ->
-            transactionDao.updateTransaction(
-                transaction.copy(
-                    merchantName = newMerchantName,
-                    category = newCategory,
-                    amount = newTotalAmount
-                )
-            )
-        }
-    }
-
     /** Adds trailing months without disturbing existing rows. */
     suspend fun extendPlan(planId: Long, additionalMonths: Int, additionalAmount: BigDecimal) {
         val plan = prepaidExpenseDao.getById(planId) ?: return
@@ -271,7 +231,9 @@ class PrepaidExpenseRepository @Inject constructor(
      * historical accuracy; months from the current one onward are REVERSED. No
      * refund transaction is created — cancellation is not the same as a refund.
      */
-    suspend fun cancelPlan(planId: Long, effectiveFromMonth: YearMonth = YearMonth.now()) {
+    suspend fun cancelPlan(planId: Long, effectiveFromMonth: YearMonth = YearMonth.now()) = database.withTransaction {
+        val plan = prepaidExpenseDao.getById(planId) ?: return@withTransaction
+        if (plan.status != PrepaidExpenseStatus.ACTIVE || plan.endDate < LocalDate.now()) return@withTransaction
         val now = LocalDateTime.now()
         prepaidAllocationDao.reverseFutureAllocations(planId, effectiveFromMonth.minusMonths(1).toString(), now)
         prepaidExpenseDao.updateStatus(planId, PrepaidExpenseStatus.CANCELLED.name, now, now)
@@ -314,18 +276,14 @@ class PrepaidExpenseRepository @Inject constructor(
         )
     }
 
-    /** Cascades: delete allocations (DB FK CASCADE) + hard-delete the source transaction. */
-    suspend fun deletePlan(planId: Long) {
-        val plan = prepaidExpenseDao.getById(planId) ?: return
-        prepaidExpenseDao.deleteById(planId) // CASCADE removes prepaid_allocations rows
-        transactionDao.getTransactionById(plan.sourceTransactionId)?.let {
-            transactionDao.deleteTransaction(it)
-        }
-    }
-
     /** Called when the *source payment* transaction itself is deleted directly. */
     suspend fun onSourceTransactionDeleted(transactionId: Long) {
         val plan = prepaidExpenseDao.getByTransactionId(transactionId) ?: return
         prepaidExpenseDao.deleteById(plan.id) // CASCADE removes prepaid_allocations rows
     }
 }
+
+
+internal fun TransactionEntity.canTrackAsPrepaid(): Boolean =
+    (transactionType == TransactionType.EXPENSE || transactionType == TransactionType.CREDIT) &&
+        amount > BigDecimal.ZERO && !isExcludedFromTracking && !isRecurring && !isDeleted
