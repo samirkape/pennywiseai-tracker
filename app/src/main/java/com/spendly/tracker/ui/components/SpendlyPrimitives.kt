@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.spendly.tracker.ui.components.cards.SectionHeaderV2
 import com.spendly.tracker.ui.theme.SpendlyBadgeToken
 import com.spendly.tracker.ui.theme.SpendlyBadgeTokens
@@ -43,12 +44,27 @@ fun SegmentedSection(
     items: List<@Composable () -> Unit>,
     modifier: Modifier = Modifier,
     gapColor: Color = MaterialTheme.colorScheme.background,
+    compactHeader: Boolean = false,
 ) {
     if (items.isEmpty()) return
 
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth().background(gapColor)) {
-        if (header.isNotBlank()) SectionHeaderV2(title = header)
+        if (header.isNotBlank()) {
+            if (compactHeader) {
+                // Small uppercase label (Tone 30/80) used by the settings hub.
+                Text(
+                    text = header.uppercase(),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.5.sp,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+                )
+            } else {
+                SectionHeaderV2(title = header)
+            }
+        }
 
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             items.forEachIndexed { index, item ->
@@ -94,16 +110,35 @@ fun SettingsRow(
     subtitle: String? = null,
     enabled: Boolean = true,
     trailingValue: String? = null,
+    trailingPill: String? = null,
 ) {
     SpendlyRow(title, subtitle, icon, badgeToken, modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (trailingPill != null) {
+                Text(
+                    text = trailingPill,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .background(
+                            MaterialTheme.colorScheme.surfaceContainerHigh,
+                            RoundedCornerShape(999.dp),
+                        )
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
             if (trailingValue != null) {
                 Text(
                     text = trailingValue,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    modifier = Modifier.padding(end = 8.dp),
                 )
             }
             Icon(
@@ -126,12 +161,21 @@ fun SettingsRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     enabled: Boolean = true,
+    onClick: (() -> Unit)? = null,
 ) {
-    SpendlyRow(
-        title, subtitle, icon, badgeToken,
-        modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
-    ) {
-        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+    // With an explicit row action the switch toggles on its own and tapping the
+    // rest of the row opens the secondary setting (e.g. lock timeout).
+    val rowModifier = if (onClick != null) {
+        modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    } else {
+        modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
+    }
+    SpendlyRow(title, subtitle, icon, badgeToken, rowModifier) {
+        Switch(
+            checked = checked,
+            onCheckedChange = if (onClick != null) onCheckedChange else null,
+            enabled = enabled,
+        )
     }
 }
 

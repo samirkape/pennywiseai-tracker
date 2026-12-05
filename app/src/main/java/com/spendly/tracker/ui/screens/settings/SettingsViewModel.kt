@@ -33,6 +33,7 @@ import com.spendly.tracker.data.backup.ImportResult
 import com.spendly.tracker.data.backup.ImportStrategy
 import com.spendly.tracker.data.backup.RestoreOptions
 import com.spendly.tracker.R
+import com.spendly.tracker.data.manager.PremiumManager
 import com.spendly.tracker.data.manager.SmsScanManager
 import com.spendly.tracker.data.repository.SalaryMonthOverrideRepository
 import com.spendly.tracker.data.repository.TransactionRepository
@@ -65,9 +66,13 @@ class SettingsViewModel @Inject constructor(
     private val smsScanManager: SmsScanManager,
     private val contactsResolver: ContactsResolver,
     private val connectorPreferencesRepository: ConnectorPreferencesRepository,
-    private val secureKeyStore: SecureKeyStore
+    private val secureKeyStore: SecureKeyStore,
+    premiumManager: PremiumManager
 ) : ViewModel() {
-    
+
+    /** Drives the Spendly Plus status pill in the settings hub. */
+    val isPremium: StateFlow<Boolean> = premiumManager.isPremium
+
     private val downloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
     
     // Download state
